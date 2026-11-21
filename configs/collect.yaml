@@ -62,6 +62,49 @@ presets:
     free_minutes_total: 120
     free_minutes_per_participant: 5
     target_trials_per_class: 90
+  friends:
+    description: You plus at least 5 friends, each running one ~20 min session (`session`) in their own room on their own laptop.
+    min_participants: 6
+    min_rooms: 6
+    owner_blocks: 3
+    blocks_per_participant: 3
+    free_minutes_total: 12
+    free_minutes_per_participant: 2
+    target_trials_per_class: 144
+    gestures: [tap, double_tap, push, pull, swipe_left, swipe_right]
+    protocol: session          # `status` suggests `session` (not `block`) for missing blocks
+
+# The self-guided ~20 min session (`session` command, and the kit you send to friends).
+# One person, one room, one laptop. Same trial format as `block`, so it pools with everything else.
+session:
+  gestures: [tap, double_tap, push, pull, swipe_left, swipe_right]
+  block:                       # per block: 6 gestures x 8 + 10 none = 58 trials, ~5 min
+    reps_per_gesture: 8
+    idle_trials: 3
+    hover_trials: 3
+    random_motion_trials: 4
+    positions: [left, centre, right]
+  # Three blocks in the same room; the order is rotated per person (counterbalancing).
+  blocks:
+    near_quiet:
+      distance: near
+      distance_cm: "5–15"
+      background: quiet
+      setup: Stop any music or video. Keep the room quiet.
+    mid_music:
+      distance: mid
+      distance_cm: "15–30"
+      background: phone music
+      setup: Play music from your PHONE (not this laptop), about 1 m away, at a normal listening volume.
+    far_room:
+      distance: far
+      distance_cm: "25–40"
+      background: room as it is
+      setup: Stop the music. Leave the room as it normally is (people talking nearby is fine).
+  free_minutes: 2              # normal laptop use at the end (negatives)
+  system_volume: 60            # output volume (%) set for the session and restored after
+  hwcheck_quiet_s: 8
+  room_types: [bedroom, living-room, kitchen, office, cafe-or-library, other]
 
 qc:                            # SoundWave-style relative motion detector (PLAN.md §7)
   frame_s: 0.01

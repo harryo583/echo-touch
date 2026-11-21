@@ -33,9 +33,24 @@ def _psd(x, fs, nperseg):
 
 
 def run_hwcheck(
-    tone_cfg: ToneConfig, out_root: Path, in_device=None, out_device=None, quiet_s: float = 20.0, sim: bool = False
+    tone_cfg: ToneConfig,
+    out_root: Path,
+    in_device=None,
+    out_device=None,
+    quiet_s: float = 20.0,
+    sim: bool = False,
+    on_step=None,
+    quiet_output: bool = False,
 ) -> dict:
+    """Run the check. `on_step(text)` receives each instruction (for a UI);
+    `quiet_output` suppresses the printed report."""
     fs = tone_cfg.fs
+
+    def say(msg: str) -> None:
+        print(msg, flush=True)
+        if on_step:
+            on_step(msg)
+
     if sim:
         devices = {"input": {"name": "simulator"}, "output": {"name": "simulator"}}
         out_ch, in_idx, out_idx = 2, None, None
@@ -68,7 +83,7 @@ def run_hwcheck(
 
     def span(name, seconds, msg=None):
         if msg:
-            print(msg, flush=True)
+            say(msg)
         a = rec.sample_now()
         time.sleep(seconds)
         seg[name] = (a, rec.sample_now())
@@ -84,16 +99,16 @@ def run_hwcheck(
         chirp = make_chirp(fs, 16000, 23000, 1.0, -12)
         for ch in range(out_ch):
             name = "LR"[ch] if out_ch == 2 else "mono"
-            print(f"2/5 Chirp on speaker {name}…", flush=True)
+            say(f"2/5 Chirp on speaker {name}…")
             rend.play_oneshot(chirp, ch)
             span(f"chirp_{name}", 1.0)
             time.sleep(0.4)
-        print(f"3/5 Probe on. Stay still and quiet ({quiet_s:.0f} s). Listen: can you hear a tone or buzz?", flush=True)
+        say(f"3/5 Probe on. Stay still and quiet ({quiet_s:.0f} s). Listen: can you hear a tone or buzz?")
         rend.probe_on()
         time.sleep(tone_cfg.fade_s + 1.0)
         span("probe_quiet", quiet_s)
         span("probe_talk", 6.0, "4/5 Now TALK normally for 6 s (keep your hands still)…")
-        print("5/5 Done recording.", flush=True)
+        say("5/5 Analysing…")
         rend.probe_off()
         time.sleep(tone_cfg.fade_s + 0.3)
     finally:
@@ -107,7 +122,11 @@ def run_hwcheck(
         m = int(margin * fs)
         return x[a + m : b - m], a + m
 
-    report: dict = {"devices": devices, "tones": table, "dir": str(out_dir)}
+    report: dict = {"devices": devices, "tones": table, "dir": str(out_dir), "quiet_s": quiet_s}
+    report["input_peak"] = float(np.max(np.abs(x))) if x.size else 0.0
+    report["input_rms_silence_dbfs"] = float(10 * np.log10(np.mean(cut("silence")[0] ** 2) + 1e-20))
+    # An all-but-zero input almost always means microphone permission was not granted.
+    report["mic_silent"] = report["input_peak"] < 1e-4
 
     # Speaker response, 16–23 kHz, in dB above the silent background.
     sil, _ = cut("silence")
@@ -180,9 +199,12 @@ def run_hwcheck(
         "buzz_ok": report["buzz_broadband_rise_db"] < 3.0 and not peaks,
     }
     verdict["go"] = all(verdict.values())
+    if report["mic_silent"]:
+        verdict["go"] = verdict["snr_ok"] = False
     report["verdict"] = verdict
     write_json(out_dir / "report.json", report)
-    print(format_report(report))
+    if not quiet_output:
+        print(format_report(report))
     return report
 
 

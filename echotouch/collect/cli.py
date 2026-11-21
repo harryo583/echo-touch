@@ -1,5 +1,8 @@
 """EchoTouch data collection CLI.
 
+  python -m echotouch.collect session            # self-guided ~20 min session (what friends run)
+  python -m echotouch.collect import <zip>...     # merge friends' exports into data/
+  python -m echotouch.collect bundle              # make the kit zip to send to friends
   python -m echotouch.collect devices
   python -m echotouch.collect check
   python -m echotouch.collect participant add --owner
@@ -111,7 +114,14 @@ def cmd_block(args, cfg, practice: bool = False) -> int:
     if getattr(args, "quick", False):
         block_cfg.update(reps_per_gesture=1, idle_trials=1, hover_trials=1, random_motion_trials=2)
     seed = args.seed if args.seed is not None else int(np.random.SeedSequence().entropy % 2**31)
-    trials = build_trials(load_gestures(), block_cfg, np.random.default_rng(seed), practice=practice)
+    from echotouch.collect.protocol import select_gestures
+
+    gids = [g.strip() for g in args.gestures.split(",")] if args.gestures else None
+    try:
+        gcfg = select_gestures(load_gestures(), gids)
+    except ValueError as e:
+        sys.exit(str(e))
+    trials = build_trials(gcfg, block_cfg, np.random.default_rng(seed), practice=practice)
     kind = "practice" if practice else "block"
     try:
         block = BlockSession(
@@ -180,6 +190,79 @@ def cmd_free(args, cfg) -> int:
     return 0 if meta.get("status") == "complete" else 1
 
 
+def cmd_session(args, cfg) -> int:
+    from echotouch.collect.wizard import SessionContext, run_session
+
+    store = _store(cfg)
+    pid = None
+    if args.participant:
+        pid, _ = _participant_or_exit(store, args.participant)
+    ctx = SessionContext(
+        store=store,
+        collect_cfg=cfg,
+        gestures_cfg=load_gestures(),
+        tone_cfg=load_tones(),
+        participant=pid,
+        room=args.room,
+        in_device=args.in_device,
+        out_device=args.out_device,
+        sim=args.sim,
+        auto=args.auto,
+        windowed=args.windowed,
+        reps=args.reps,
+        quick=args.quick,
+        free_minutes=args.free_minutes,
+        force_new=args.new,
+    )
+    return run_session(ctx)
+
+
+def cmd_export(args, cfg) -> int:
+    from echotouch.collect import kit
+
+    store = _store(cfg)
+    vs = kit.visits(store)
+    if args.visit:
+        vs = [v for v in vs if v["visit_id"] == args.visit or v["participant"] == args.visit.upper()]
+    if not vs:
+        sys.exit("no matching session (visit) found; see data/visits/")
+    v = vs[-1]
+    path = kit.export_visit(store, v)
+    print(f"Wrote {path} ({path.stat().st_size / 1e6:.1f} MB): visit {v['visit_id']}, status {v.get('status')}")
+    return 0
+
+
+def cmd_import(args, cfg) -> int:
+    from echotouch.collect import kit
+
+    store = _store(cfg)
+    rc = 0
+    for z in args.zips:
+        try:
+            r = kit.import_export(store, z, dry_run=args.dry_run)
+        except (kit.ImportErrorKit, OSError, KeyError, ValueError) as e:
+            print(f"{z}: NOT imported: {e}")
+            rc = 1
+            continue
+        new = " (new participant)" if r["participant_added"] else ""
+        print(
+            f"{z}: {r['participant']}{new}, visit {r['visit_id']}: "
+            f"{len(r['added'])} session(s) {'would be ' if args.dry_run else ''}added, "
+            f"{len(r['skipped'])} already present"
+        )
+    if not args.dry_run and rc == 0:
+        print("Run `status --preset friends` to see coverage.")
+    return rc
+
+
+def cmd_bundle(args, cfg) -> int:
+    from echotouch.collect.kit import make_bundle
+
+    path = make_bundle(args.out)
+    print(f"Wrote {path} ({path.stat().st_size / 1e3:.0f} kB). Send it to friends with kit/FRIENDS.md's instructions.")
+    return 0
+
+
 def cmd_status(args, cfg) -> int:
     from echotouch.collect.status import coverage_report
 
@@ -223,6 +306,27 @@ def main(argv=None) -> int:
 
     sub.add_parser("devices", help="list audio devices")
 
+    p = sub.add_parser("session", help="self-guided ~20 min session: check, practice, 3 blocks, free use, export")
+    p.add_argument("--participant", "-p", help="existing participant (e.g. P01 = you); default: new anonymous ID")
+    p.add_argument("--room", "-r", help="room name (default: <id>-<room type>)")
+    p.add_argument("--new", action="store_true", help="don't offer to resume an unfinished session")
+    p.add_argument("--windowed", action="store_true", help="window instead of full screen")
+    p.add_argument("--reps", type=int, help="override reps per gesture per block")
+    p.add_argument("--quick", action="store_true", help="1 rep per class (pipeline test)")
+    p.add_argument("--free-minutes", type=float, help="override the free-use length")
+    p.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
+    _add_audio_args(p)
+
+    p = sub.add_parser("export", help="(re)make the zip for a session (default: the latest)")
+    p.add_argument("--visit", help="visit id or participant id")
+
+    p = sub.add_parser("import", help="merge session export zips from friends into data/")
+    p.add_argument("zips", nargs="+")
+    p.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("bundle", help="make the kit zip (code + launcher) to send to friends")
+    p.add_argument("--out")
+
     p = sub.add_parser("check", help="hardware check (Phase 0 gate)")
     p.add_argument("--seconds", type=float, default=20.0, help="length of the still/quiet probe segment")
     _add_audio_args(p)
@@ -238,6 +342,7 @@ def main(argv=None) -> int:
         _add_session_args(p)
         p.add_argument("--condition", "-c", help="A/B/C (default: scheduler picks)")
         p.add_argument("--reps", type=int, help="override reps per gesture")
+        p.add_argument("--gestures", help="comma-separated subset, e.g. tap,push,pull (default: all)")
         p.add_argument("--seed", type=int)
         p.add_argument("--windowed", action="store_true", help="window instead of full screen")
         p.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
@@ -263,6 +368,10 @@ def main(argv=None) -> int:
 
     args = ap.parse_args(argv)
     handlers = {
+        "session": cmd_session,
+        "export": cmd_export,
+        "import": cmd_import,
+        "bundle": cmd_bundle,
         "devices": cmd_devices,
         "check": cmd_check,
         "participant": cmd_participant,

@@ -33,6 +33,8 @@ def coverage_report(
     sessions, trials = _load(store, include_sim)
     usable = [s for s in sessions if s.get("status") in USABLE]
     blocks = [s for s in usable if s["kind"] == "block"]
+    # Session-kit blocks use their own condition names (near_quiet, …): show those too.
+    all_conds = conds + sorted({s.get("condition") for s in blocks if s.get("condition") and s.get("condition") not in conds})
     frees = [s for s in usable if s["kind"] == "free"]
     crashed = [s for s in sessions if s.get("status") == "recording"]
 
@@ -60,10 +62,18 @@ def coverage_report(
         out.append(
             f"  {pid} {tag:5} {p.get('handedness', '?'):5}  blocks {len(pb)}/{target}"
             f"{' ✓' if len(pb) >= target else ''}   conditions "
-            + " ".join(f"{c}×{cc[c]}" for c in conds)
+            + (" ".join(f"{c}×{cc[c]}" for c in all_conds if cc[c]) or "-")
             + f"   rooms {', '.join(prooms) or '-'}   free {pf:.1f} min"
         )
-        if len(pb) < target:
+        kit_person = p.get("source") == "session"
+        if len(pb) < target and kit_person:
+            todo.append(f"{pid}: {target - len(pb)} more block(s): ask them to run the kit again and continue")
+        elif len(pb) < target and preset.get("protocol") == "session":
+            todo.append(
+                f"{pid}: {target - len(pb)} more block(s)\n"
+                f"      python -m echotouch.collect session --participant {pid}"
+            )
+        elif len(pb) < target:
             # Prefer a room this person hasn't used yet when the dataset still needs rooms.
             need_room = len(rooms) < preset["min_rooms"] or (p.get("owner") and len(prooms) < preset["min_rooms"])
             last_room = pb[-1]["room"] if pb else "<room>"
@@ -74,7 +84,7 @@ def coverage_report(
                 f"      python -m echotouch.collect block --participant {pid} --room <room>"
             )
         need_free = preset["free_minutes_per_participant"]
-        if need_free and pf < need_free and not p.get("owner"):
+        if need_free and pf < need_free and not p.get("owner") and not kit_person:
             todo.append(
                 f"{pid}: {need_free - pf:.0f} min of free activity\n"
                 f"      python -m echotouch.collect free --participant {pid} --room <room> --minutes {need_free:g}"
@@ -91,7 +101,10 @@ def coverage_report(
     tgt = preset["target_trials_per_class"]
     out.append("")
     out.append(f"Valid trials per class (target {tgt} per gesture; people in brackets):")
+    only = preset.get("gestures")
     for g in gestures_cfg["gestures"]:
+        if only and g["id"] not in only and not per_label[g["id"]]:
+            continue
         n = per_label[g["id"]]
         out.append(f"  T{g['tier']} {g['id']:12} {n:4}  [{len(per_label_people[g['id']])}]{'  ✓' if n >= tgt else ''}")
     for k in ("idle", "hover", "random"):
@@ -124,7 +137,7 @@ def coverage_report(
 
 INDEX_FIELDS = [
     "session_id", "participant", "owner", "handedness", "room", "condition", "distance", "background",
-    "placement", "lid_angle_deg", "trial_id", "label", "kind", "prompt", "position", "redo_of",
+    "placement", "lid_angle_deg", "visit_id", "mac_model", "trial_id", "label", "kind", "prompt", "position", "redo_of",
     "cue_sample", "end_sample", "valid", "qc_events", "session_status", "fs",
 ]
 
@@ -146,7 +159,8 @@ def write_index(store: DataStore, path: Path, include_sim: bool = False) -> int:
                     {
                         **{k: s.get(k) for k in ("session_id", "participant", "owner", "handedness", "room",
                                                  "condition", "distance", "background", "placement",
-                                                 "lid_angle_deg", "fs")},
+                                                 "lid_angle_deg", "visit_id", "fs")},
+                        "mac_model": (s.get("machine") or {}).get("mac_model"),
                         **{k: t.get(k) for k in ("trial_id", "label", "kind", "prompt", "position", "redo_of",
                                                  "cue_sample", "end_sample", "valid")},
                         "qc_events": ept.get(t["trial_id"]),

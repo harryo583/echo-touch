@@ -44,8 +44,13 @@ def _label(size: int, color: str = FG, bold: bool = False) -> QLabel:
 
 
 class BlockWindow(QWidget):
-    def __init__(self, block: BlockSession, header: str, auto: bool = False):
-        super().__init__()
+    def __init__(self, block: BlockSession, header: str, auto: bool = False, on_done=None, parent=None):
+        """on_done(status): when set, the window is embedded (e.g. in the session wizard):
+        instead of closing at the end it calls on_done with complete/aborted/error."""
+        super().__init__(parent)
+        self.on_done = on_done
+        self.final_status: str | None = None
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.block = block
         self.header_text = header
         self.auto = auto
@@ -147,7 +152,7 @@ class BlockWindow(QWidget):
             f"{kind}. Rest your hands in your lap between trials.\n"
             "Calibration comes first (~16 s): keep your hands away and stay quiet.",
             feedback="",
-            footer="SPACE start   ·   ESC quit",
+            footer="SPACE start" if self.on_done else "SPACE start   ·   ESC quit",
         )
 
     def _start(self) -> None:
@@ -288,15 +293,17 @@ class BlockWindow(QWidget):
             title = "Block complete" if status == "complete" else "Block ended early"
         except Exception as e:  # noqa: BLE001
             text, title = f"Error while saving: {e!r}", "Error"
+            status = "error"
+        self.final_status = status
         self._new_phase("done")
         self.instr.setText("")
-        self._set(title, "", "", footer="SPACE or ESC to close")
+        self._set(title, "", "", footer="SPACE to continue" if self.on_done else "SPACE or ESC to close")
         self.feedback.setStyleSheet(f"color: {FG};")
         self.feedback.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.feedback.setText(text)
         print(f"\n{title}: {self.block.dir}\n{text}\n", flush=True)
         if self.auto:
-            QTimer.singleShot(500, self.close)
+            QTimer.singleShot(500, self._close_or_done)
 
     def _fatal(self, msg: str) -> None:
         print(msg, flush=True)
@@ -305,11 +312,20 @@ class BlockWindow(QWidget):
                 self.block.finish("aborted")
             except Exception:  # noqa: BLE001
                 pass
+        self.final_status = "error"
+        self.error_text = msg
         self._new_phase("done")
         self.bar.hide()
-        self._set("Error", msg, "", footer="SPACE or ESC to close", title_color=WARN)
+        self._set("Error", msg, "", footer="SPACE to continue" if self.on_done else "SPACE or ESC to close", title_color=WARN)
         if self.auto:
-            QTimer.singleShot(500, self.close)
+            QTimer.singleShot(500, self._close_or_done)
+
+    def _close_or_done(self) -> None:
+        if self.on_done is not None:
+            cb, self.on_done = self.on_done, None  # call once
+            cb(self.final_status or "aborted")
+        else:
+            self.close()
 
     # ---- trial bookkeeping --------------------------------------------------------------
     @staticmethod
@@ -356,10 +372,11 @@ class BlockWindow(QWidget):
             if self.phase == "intro":
                 self._start()
             elif self.phase == "done":
-                self.close()
+                self._close_or_done()
         elif key == "escape":
             if self.phase in ("intro", "done"):
-                self.close()
+                if self.on_done is None:
+                    self.close()
             elif self.phase in ("countdown", "rest", "paused"):
                 if time.monotonic() - self.esc_armed_at < 2.0:
                     if self.phase == "countdown":
@@ -387,13 +404,21 @@ class BlockWindow(QWidget):
         if self.block.started and not self.block.finished:
             self.block.log.log("click", source="ui")
 
-    def closeEvent(self, e) -> None:  # noqa: N802
+    def abort_if_running(self) -> bool:
+        """Finalise the recording as 'aborted' if it is still running. Returns True if it was."""
+        self.token += 1  # cancel pending timers
+        self._bar_timer.stop()
         if self.block.started and not self.block.finished:
             try:
                 self.block.finish("aborted")
                 print(f"\nBlock ended early: {self.block.dir}\n{self.block.qc_text}\n", flush=True)
             except Exception as ex:  # noqa: BLE001
                 print(f"Error while saving: {ex!r}", flush=True)
+            return True
+        return False
+
+    def closeEvent(self, e) -> None:  # noqa: N802
+        self.abort_if_running()
         e.accept()
 
 

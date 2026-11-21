@@ -68,11 +68,25 @@ def slug(s: str) -> str:
     return s
 
 
+_ID_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
+
+
+def random_participant_id(rng=None) -> str:
+    """Anonymous ID like F-K7Q3 (31^4 ≈ 920k values), safe to create on any laptop."""
+    import secrets
+
+    pick = (lambda: rng.choice(_ID_ALPHABET)) if rng is not None else (lambda: secrets.choice(_ID_ALPHABET))
+    return "F-" + "".join(pick() for _ in range(4))
+
+
 class DataStore:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.sessions_dir = self.root / "sessions"
         self.participants_path = self.root / "participants.json"
+        self.visits_dir = self.root / "visits"
+        self.hwcheck_dir = self.root / "hwcheck"
+        self.outbox_dir = self.root / "outbox"
 
     def ensure(self) -> None:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
@@ -81,20 +95,29 @@ class DataStore:
     def participants(self) -> dict:
         return read_json(self.participants_path, {}) or {}
 
-    def add_participant(self, handedness: str, owner: bool, notes: str = "") -> str:
+    def add_participant(
+        self, handedness: str, owner: bool, notes: str = "", pid: str | None = None, extra: dict | None = None
+    ) -> str:
+        """Register a participant. Default IDs are P01, P02, … (one data folder, one machine).
+        Kit sessions pass a random `pid` (see `random_participant_id`) so IDs made on
+        different laptops never collide when imported."""
         self.ensure()
         ps = self.participants()
         if owner and any(p.get("owner") for p in ps.values()):
             raise ValueError("an owner participant already exists")
-        i = 1
-        while f"P{i:02d}" in ps:
-            i += 1
-        pid = f"P{i:02d}"
+        if pid is None:
+            i = 1
+            while f"P{i:02d}" in ps:
+                i += 1
+            pid = f"P{i:02d}"
+        elif pid in ps:
+            raise ValueError(f"participant {pid} already exists")
         ps[pid] = {
             "handedness": handedness,
             "owner": owner,
             "notes": notes,
             "created": datetime.now().isoformat(timespec="seconds"),
+            **(extra or {}),
         }
         write_json(self.participants_path, ps)
         return pid

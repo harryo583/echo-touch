@@ -56,6 +56,8 @@ All classes are **collected**. The **tiers** set the order in which they are tri
 - **random motion,** each prompted separately: reach for a mug, scratch your face, adjust the lid, wave at someone, use the trackpad, type a sentence, lean back, run a hand through your hair
 - **continuous everyday-activity recordings** (§6.5)
 
+**Session-kit subset.** The self-guided ~20 min session that friends run (§6.3) collects **six gestures**: tap, double tap, push, pull, swipe left, swipe right. That's every Tier 1–2 gesture plus double tap, the most promising Tier 3 one. Fewer classes mean 24 reps per gesture per person in 15 minutes of blocks, and more reps per person matter more for cross-person accuracy than extra classes. The remaining Tier 3 gestures are still recorded in the owner's own `block` runs, so they can be revisited.
+
 Push and pull are performed as discrete gestures, and they also open a mode in which **rules** (not the classifier) map fine phase displacement to a value (§8.3). This makes the most impressive feature, millimetre-precise dials, independent of classifier accuracy.
 
 ---
@@ -168,9 +170,24 @@ Then:
 - Free-activity recordings log global keyboard and trackpad *activity* (never key identity) via `pynput`, run in a subprocess. These feed the typing gate and serve as evidence of hard negatives.
 - Live QC after each trial and at the end of the block: the fraction of gesture trials where the detector (§7) found exactly one event in the cue window. Below 90% means instructions or thresholds need attention before continuing.
 - **QC motion measure:** the energy of the sample-to-sample change of each tone's 1 kHz baseband, relative to that tone's static level, averaged over tones. Anything stationary contributes nothing, so a push-and-hold doesn't leave a lingering event and no background estimate is needed.
-- `status` reports coverage against the chosen preset (`single_day` or `multi_day`) and prints the next commands to run. The scheduler rotates conditions A/B/C per participant and spreads them across rooms.
+- `status` reports coverage against the chosen preset (`single_day`, `multi_day` or `friends`) and prints the next commands to run. The scheduler rotates conditions A/B/C per participant and spreads them across rooms.
+- **`session`: a self-guided full-screen wizard for one person, one room and one laptop, about 20 minutes.** It runs consent, three questions, a setup checklist, a shortened hardware check, practice, 3 blocks, 2 minutes of normal use, and an export zip. Progress is saved after every step (`data/visits/`), so quitting and re-running resumes. It sets the system volume to a fixed 60% and restores it afterwards, logs the Mac model, and gives each person a random ID (`F-XXXX`) so IDs made on different laptops never collide. `bundle` builds the code kit to send to friends, and `import` verifies checksums, rejects unexpected paths and merges exports idempotently.
 
-### 6.3 Protocol per participant (~30 min)
+### 6.3 Protocol per participant
+
+**Self-guided session (`session`, what friends run on their own MacBook, ~20 min):**
+
+| Step | Time | Content |
+|---|---|---|
+| Consent, questions, checklist | 2 min | Handedness, room type, desk or lap; charger, Do Not Disturb, no headphones |
+| Hardware check | 1 min | 8 s quiet probe plus a 6 s talk test. A failing SNR stops the session, but the report is still exported, so we learn which laptops don't work. |
+| Practice | 1 min | 1 rep of each of the 6 gestures (`kind: practice`, not training data) |
+| 3 blocks | 3 × 5 min | `near_quiet` (5–15 cm, quiet), `mid_music` (15–30 cm, music from a **phone** about 1 m away), `far_room` (25–40 cm, room as is). The order is rotated per person. |
+| Normal use | 2 min | The window shrinks to a timer and they use the laptop normally (negatives) |
+
+**Per block:** 6 gestures × 8 reps + 3 idle + 3 hover + 4 random motion = **58 trials ≈ 5 min**. Per person, that's **24 trials of each gesture, 30 prompted negatives and 2 minutes of free use**. The music comes from a phone rather than the laptop, because laptop playback would share the speakers with the probe.
+
+**Supervised protocol** (the `block` command, ~30 min; used for the owner's extra data and the full 11-class set):
 1. **Briefing (3 min):** the experimenter demonstrates each gesture once and the participant tries each once. Allow natural variation within the definition; that variation is what generalises.
 2. **Three blocks, each with a different condition** (rotate the order across participants):
 
@@ -191,9 +208,13 @@ Lateral position (left/centre/right of the keyboard) is randomised per trial and
 | People | **≥ 5** (you + 4), mixed hand sizes, ideally at least one left-handed |
 | Rooms | **≥ 3** distinct rooms (e.g. home desk, kitchen table, office/café). **You record in all of them**, so a leave-one-room-out test is possible on your data |
 | Laptop setup | desk, lap, two lid angles (~100°, ~125°); logged per block |
-| Same laptop model throughout | Yes. Cross-device is out of scope (§14) |
+| Laptops | Session kit: **each friend uses their own MacBook**, with the model logged per session. Supervised `block` runs: your laptop. |
 
-**Totals:** 5 people × 3 blocks × 66 gesture trials ≈ **1,000 gesture trials (~90 per class)**, plus ~300 prompted negatives. You do 6 blocks, which brings it to ~1,200 trials. Each class has data from 5 people, 3 rooms and 3 distances.
+**Totals (supervised scheme):** 5 people × 3 blocks × 66 gesture trials ≈ **1,000 gesture trials (~90 per class)**, plus ~300 prompted negatives. You do 6 blocks, which brings it to ~1,200 trials. Each class has data from 5 people, 3 rooms and 3 distances.
+
+**Totals (session kit, `friends` preset):** you plus 5 friends × 24 = **~145 trials per gesture from 6 people, 6 rooms and ~6 MacBooks**, plus ~180 prompted negatives and ~12 minutes of free use. Your extra free-activity hours (§6.5) supply most of the negatives.
+
+**Confound to keep in mind:** in kit data, person, room and laptop change together. Leave-one-person-out (§10) on kit data therefore measures generalisation to a *new person in a new room on a new laptop* at once. That's harder than the supervised scheme, and closer to the real use case. Your own sessions on your laptop across several rooms separate the room effect from the others.
 
 ### 6.5 Everyday-activity recordings (for negatives and false-activation measurement)
 - **≥ 2 hours total**, probe running, nothing prompted: your normal work across the 3 rooms, plus each participant's 5-minute free-activity segment.
@@ -208,7 +229,10 @@ data/sessions/<date-time>_<participant>_<room>_<kind>_<condition>/
   events.jsonl      # {type, sample, ...}: calibration segments, trial_start/cue/trial_end, redo, key/click, xrun
   meta.json         # participant, room, condition, distance band, placement, lid angle, handedness, status
   qc.json           # per-trial motion-event counts and the block summary
-data/index.csv      # one row per trial (from `index`)
+data/visits/<visit_id>.json   # session-kit progress: steps done, block order, answers, machine
+data/hwcheck/<ts>/            # raw.wav (unfiltered, stays local) + report.json
+data/outbox/*.zip             # session exports (manifest with sha256 per file)
+data/index.csv      # one row per trial (from `index`), incl. visit_id and mac_model
 derived/            # fully regenerable: segments.parquet, features/*.npy
 ```
 Size: about 350 MB per hour as raw 16-bit mono, less as FLAC. The whole dataset is a few GB.
@@ -408,7 +432,7 @@ If only one day is available: Phases 0–2 (the rule-based Tier 1 demo with dial
 ---
 
 ## 14. Out of scope (future work)
-- Cross-device generalisation. It needs per-device tone grids, and the velocity-axis representation is the first step toward it.
+- Non-Mac laptops, and per-device tone grids. The session kit fixes one grid across MacBooks, logs the model and per-tone SNR, and excludes laptops that fail the SNR gate.
 - Camera-teacher continuous tracking (x/y), contrastive pretraining, continual harvesting.
 - Formal (conformal) false-activation guarantees.
 - Self-tuning probe, music as the probe, micro-gestures, silent speech, 2D cursor via ellipse intersection.
@@ -422,7 +446,9 @@ echotouch/
   dsp/        demod.py (sinc³), static_removal.py, phase_track.py, spectrogram.py (velocity axis),
               aux_features.py, normalise.py, motion_detector.py
   collect/    cli.py, session.py, block.py, ui.py, protocol.py, free.py, hwcheck.py,
-              input_logger.py, qc.py, status.py   (implemented)
+              input_logger.py, qc.py, status.py, wizard.py (session), kit.py (export/import/bundle),
+              macos.py   (implemented)
+kit/          run_session.command, FRIENDS.md   (what `bundle` ships to friends)
   data/       sessions/ (raw), derived/ (regenerable)
   dataset/    segment.py (runs detector, assigns labels), build_features.py, index.py
   model/      augment.py, rules.py (M0), trees.py (M1), cnn_tcn.py (M2), cnn_transformer.py (M3),

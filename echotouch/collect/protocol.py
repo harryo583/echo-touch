@@ -7,6 +7,19 @@ from collections import Counter
 import numpy as np
 
 
+def select_gestures(gestures_cfg: dict, ids: list[str] | None) -> dict:
+    """A copy of the gesture config restricted to `ids` (in config order). None = all."""
+    if not ids:
+        return gestures_cfg
+    known = {g["id"] for g in gestures_cfg["gestures"]}
+    unknown = [i for i in ids if i not in known]
+    if unknown:
+        raise ValueError(f"unknown gesture ids {unknown}; known: {sorted(known)}")
+    out = dict(gestures_cfg)
+    out["gestures"] = [g for g in gestures_cfg["gestures"] if g["id"] in ids]
+    return out
+
+
 def build_trials(gestures_cfg: dict, block_cfg: dict, rng: np.random.Generator, practice: bool = False) -> list[dict]:
     """Randomised trials for one block.
 

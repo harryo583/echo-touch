@@ -8,6 +8,7 @@ The same tool and the **same recording protocol** serve both scales:
 |---|---|---|---|
 | **One-day** (`single_day` preset) | You only | ≥ 2 rooms | 6 blocks + 60 min of free activity |
 | **Two-day** (`multi_day` preset) | You + ≥ 4 others | ≥ 3 rooms | You 6 blocks; others 3 blocks + 5 min each; 120 min of free activity in total |
+| **Friends kit** (`friends` preset) | You + ≥ 5 friends, each on **their own MacBook** | each in their own room | One self-guided **~20 min `session`** per person (6 gestures), sent back as one zip |
 
 Every block is recorded identically in both schemes, so one-day data counts directly toward the two-day dataset. If you start with the one-day scheme and later add people, nothing is re-recorded. The preset only changes the targets that `status` reports against.
 
@@ -19,6 +20,10 @@ Run everything from the repo root.
 
 | Command | What it does |
 |---|---|
+| `uv run python -m echotouch.collect session` | **Self-guided ~20 min session** in one full-screen window (what friends run; §0) |
+| `… bundle` | Build the kit zip to send to friends (code + launcher + FRIENDS.md, no data) |
+| `… import <zip> [<zip> …]` | Verify and merge friends' session exports into `data/` (safe to repeat) |
+| `… export [--visit ID]` | Re-make a session's export zip (it is made automatically at the end) |
 | `uv run python -m echotouch.collect devices` | List audio devices |
 | `… check` | Hardware check (the Phase 0 go/no-go gate) |
 | `… participant add [--owner] [--handedness left]` | Register a participant (pseudonymous ID: P01, P02, …) |
@@ -31,6 +36,76 @@ Run everything from the repo root.
 | `… index` | Write `data/index.csv`, one row per trial (input to the model stage) |
 
 `…` = `uv run python -m echotouch.collect`. Add `--help` to any command for all its options.
+
+---
+
+## 0. Self-guided sessions and the friends kit
+
+One session means **one person, one room, one laptop, about 20 minutes**, with no terminal use after launch. A single full-screen window walks them through every step:
+
+| Step | Time | What happens |
+|---|---|---|
+| Welcome and consent | 1 min | What is recorded and what isn't. Then 3 questions: handedness, room type, desk or lap. A random ID like `F-K7Q3` is created (no names). |
+| Checklist | 30 s | Charger, Do Not Disturb, no call apps, no headphones. It warns if the audio route isn't the laptop's own speakers and mic. |
+| Sound check | ~40 s | A shortened `check`. **Fails on low SNR** (or a silent mic, meaning a missing permission) with retry; then "stop and make the file", which exports just the report. Other warnings can be overridden. |
+| Practice | ~1 min | 1 rep of each gesture. Saved as `practice`, never used for training. |
+| Blocks 1–3 | 3 × ~5 min | 58 trials each: 6 gestures × 8 + 3 idle + 3 hover + 4 random motion. Conditions `near_quiet`, `mid_music` (music from their **phone**) and `far_room`, in an order **rotated per person**. Same keys as `block` (R redo, P pause, ESC ×2 end the block early). |
+| Normal use | 2 min | The window shrinks to a small always-on-top timer with ideas ("scroll a web page", "take a sip"). A "Stop early" button keeps anything over 30 s. |
+| Export | — | Writes `data/outbox/echotouch_<ID>_<date>.zip` and shows it in Finder |
+
+**Per person:** 24 trials of each of the 6 gestures, 30 prompted negatives and 2 minutes of free use. The gestures, reps, conditions, volume and free-use length all live in the `session:` section of `configs/collect.yaml`. Freeze them before sending the kit out.
+
+**Robustness built in:**
+- Progress is saved after every step in `data/visits/<visit_id>.json`. If they quit (Cmd+Q, a crash, ending the day), double-clicking again offers **continue / stop and make the file / start a new session**. A block that was cut short is kept as an `aborted` session and recorded again in full on resume.
+- The system volume is set to `system_volume` (60%) before every step and restored at the end. The Mac model, macOS version and actual volume go into every `meta.json`.
+- The export zip has a manifest with a SHA-256 for every file. The hardware check's raw audio (unfiltered, includes 6 s of talking) **is never exported**.
+
+### Sending the kit to friends
+
+```bash
+uv run python -m echotouch.collect bundle     # → dist/echotouch-kit-<date>.zip (~100 kB)
+```
+
+Send them that zip; [kit/FRIENDS.md](kit/FRIENDS.md) is inside it as their instructions. They:
+1. unzip it,
+2. double-click `run_session.command` (right-click → Open the first time),
+3. click **Allow** for microphone access,
+4. follow the screen, then send back `echotouch_F-XXXX_<date>.zip`.
+
+The launcher installs [uv](https://docs.astral.sh/uv/) if it's missing; uv then downloads Python 3.12 and the locked dependencies (`uv.lock`), about 150 MB on the first run.
+
+**Before sending it out**, run the whole thing yourself once on real hardware:
+
+```bash
+uv run python -m echotouch.collect session --participant P01      # your own session; you stay P01
+```
+
+It's worth doing a dry run on a friend's laptop with you present. The things most likely to go wrong (Gatekeeper, the mic permission prompt, a weaker speaker model) all show up in the first 2 minutes.
+
+**Export size:** about 4–6 MB per minute of recording (48 kHz 24-bit FLAC), so **roughly 80–130 MB per session**. That's fine for AirDrop, Google Drive or WeTransfer, but too big for email.
+
+### Importing what comes back
+
+```bash
+uv run python -m echotouch.collect import ~/Downloads/echotouch_F-*.zip
+uv run python -m echotouch.collect status --preset friends
+```
+
+`import` does the following:
+- **Verifies every file's checksum.** A corrupted transfer is refused, so ask for the file again.
+- **Accepts only the expected file names.** No other paths are written.
+- **Adds the participant** if they're new.
+- **Copies each session into `data/sessions/`.** Sessions already present are skipped, so re-importing or importing a later "resumed" export is safe.
+- **Stores the visit file and hardware-check report** under `data/visits/` and `data/hwcheck/<visit_id>/`.
+- Refuses an **ID collision**: the same `F-XXXX` with a different creation time.
+
+`status --preset friends` shows the 6 session gestures, the per-person block counts (a target of 3), the conditions per person (`near_quiet×1 mid_music×1 far_room×1`) and the rooms. For anyone with fewer than 3 blocks, it suggests asking them to resume. `index` includes `visit_id` and `mac_model` columns for leave-one-laptop-out analysis.
+
+### Testing the wizard without hardware
+
+```bash
+ECHOTOUCH_DATA=/tmp/et-sim uv run python -m echotouch.collect session --sim --quick --free-minutes 0.3 --windowed
+```
 
 ---
 
@@ -231,6 +306,9 @@ data/
     qc.json        # per-trial motion-event counts and the block summary
   index.csv                         # from `index`
   hwcheck/<date-time>/raw.wav, report.json
+  hwcheck/<visit_id>/report.json    # imported from friends (no raw audio)
+  visits/<visit_id>.json            # session-kit progress: steps, block order, answers, machine, exports
+  outbox/echotouch_<ID>_<date>.zip  # session exports (manifest.json + participant + visit + sessions)
 ```
 
 **Event types in `events.jsonl`** (every event has `sample`, the index into `mic.flac`):
@@ -266,4 +344,8 @@ data/
 | `clip` events | Something loud near the mic, or music too loud in condition B |
 | "keyboard/trackpad logging is not working" | Grant **Input Monitoring**, or use `--no-input-log` |
 | Stuck in full screen | ESC twice ends the block. `--windowed` runs in a normal window |
+| Friend: "cannot be opened because it is from an unidentified developer" | Right-click `run_session.command` → Open → Open. Or in Terminal: `bash ` then drag the file in |
+| Friend: "The microphone recorded silence" | System Settings → Privacy & Security → Microphone → enable Terminal, then quit and relaunch |
+| Friend: "speakers are too quiet at our tones" | Laptop's own speakers selected? Nothing else playing? If it fails again, that MacBook can't be used. The exported report (`hwcheck/<visit>/report.json`) shows per-tone SNR |
+| Friend's export missing a block | They quit early. Ask them to relaunch → **continue**, then send the new zip (import skips what you already have) |
 | The tone is audible or annoying | Lower `probe_peak_dbfs` or move tones up, then re-run `check` (before collection starts) |
