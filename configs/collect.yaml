@@ -1,0 +1,76 @@
+data_dir: data                 # relative to the repo root; override with ECHOTOUCH_DATA
+default_preset: single_day     # used by `status` when --preset is not given
+
+timing:
+  countdown_s: 1.5             # "Next: <gesture>" shown before GO
+  perform_s: 2.5               # window to perform the gesture
+  rest_s: 1.2                  # rest between trials (live QC feedback shown here)
+
+calibration:                   # run at the start of every recording
+  silence_s: 1.0               # probe off: ambient noise
+  chirp_s: 1.0                 # one chirp per speaker channel
+  chirp_f0: 16000
+  chirp_f1: 23000
+  chirp_dbfs: -12
+  gap_s: 0.5
+  settle_s: 2.0                # after probe fade-in
+  idle_s: 10.0                 # hands away + quiet: sets the noise floor for QC
+
+block:                         # identical in every scheme, so all data is poolable
+  reps_per_gesture: 6
+  idle_trials: 2
+  hover_trials: 2
+  random_motion_trials: 8
+  positions: [left, centre, right]
+
+# Block conditions (PLAN.md §6.3). The scheduler rotates them per participant.
+conditions:
+  A:
+    distance: near
+    distance_cm: "5–15"
+    background: quiet
+    setup: Stop any music or video. Keep the room quiet.
+  B:
+    distance: mid
+    distance_cm: "15–30"
+    background: music
+    setup: Play music ON THIS LAPTOP at a moderate volume (~40%).
+  C:
+    distance: far
+    distance_cm: "25–40"
+    background: speech
+    setup: Play speech or café noise from ANOTHER device (e.g. a phone) about 1 m away.
+
+# Scale presets. They only set coverage *targets* used by `status`;
+# the recording protocol is the same, so one-day data carries straight into the multi-day dataset.
+presets:
+  single_day:
+    description: One person (you), at least 2 rooms, 6 blocks.
+    min_participants: 1
+    min_rooms: 2
+    owner_blocks: 6
+    blocks_per_participant: 6
+    free_minutes_total: 60
+    free_minutes_per_participant: 0
+    target_trials_per_class: 36
+  multi_day:
+    description: You plus at least 4 others, at least 3 rooms.
+    min_participants: 5
+    min_rooms: 3
+    owner_blocks: 6
+    blocks_per_participant: 3
+    free_minutes_total: 120
+    free_minutes_per_participant: 5
+    target_trials_per_class: 90
+
+qc:                            # SoundWave-style relative motion detector (PLAN.md §7)
+  frame_s: 0.01
+  static_tau_s: 1.0
+  on_margin_db: 10             # event starts this far above the room's noise floor...
+  off_margin_db: 6             # ...and ends below this (hysteresis)
+  min_on_s: 0.08
+  hang_s: 0.15
+  merge_s: 0.2
+  max_event_s: 2.0
+  window_pad_s: 0.5            # trial window = [cue, cue + perform_s + pad]
+  target_single_event_frac: 0.9

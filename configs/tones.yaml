@@ -1,0 +1,17 @@
+# Probe (transmit) configuration. Fixed for the whole data collection:
+# change it only after the hardware check, and before recording real data.
+fs: 48000                 # sample rate (Hz); must be a multiple of 1000
+blocksize: 480            # audio callback size (10 ms)
+probe_peak_dbfs: -12      # peak level of each speaker channel's probe waveform
+fade_s: 0.5               # probe fade in/out
+
+# Stereo split: tones are interleaved across the two speakers (PLAN.md §4.2).
+# Every tone must be a multiple of 500 Hz: the demodulator's 96-sample boxcar
+# has nulls at every multiple of 500 Hz, which is what rejects the other tones.
+# If the output device is mono, all tones are played on its single channel.
+tones_hz:
+  left:  [18000, 19000, 20000, 21000]
+  right: [18500, 19500, 20500, 21500]
+
+highpass_hz: 15000        # saved audio is high-passed (removes intelligible speech)
+save_subtype: PCM_24      # FLAC bit depth

@@ -1,0 +1,80 @@
+# Everything that is *collected*. What ships is decided later from the data (PLAN.md §10).
+# id: label written to disk (never rename after collection starts).
+# tier: shipping priority (1 = most robust).
+
+gestures:
+  - id: tap
+    tier: 1
+    display: Tap
+    instruction: Quick dab of the OPEN PALM down toward the keyboard and straight back (under half a second).
+  - id: push
+    tier: 1
+    display: Push
+    instruction: Move your open palm about 10 cm TOWARD the screen, then hold it there.
+  - id: pull
+    tier: 1
+    display: Pull
+    instruction: Move your open palm about 10 cm AWAY from the screen (toward you), then hold it there.
+  - id: swipe_left
+    tier: 2
+    display: Swipe left
+    instruction: Flat hand sweeps to the LEFT across the keyboard (about 25 cm).
+  - id: swipe_right
+    tier: 2
+    display: Swipe right
+    instruction: Flat hand sweeps to the RIGHT across the keyboard (about 25 cm).
+  - id: double_tap
+    tier: 3
+    display: Double tap
+    instruction: Two quick open-palm taps, less than half a second apart.
+  - id: swipe_up
+    tier: 3
+    display: Swipe up
+    instruction: Flat hand sweeps UPWARD in front of the screen (about 20 cm).
+  - id: swipe_down
+    tier: 3
+    display: Swipe down
+    instruction: Flat hand sweeps DOWNWARD in front of the screen (about 20 cm).
+  - id: circle_cw
+    tier: 3
+    display: Circle clockwise
+    instruction: Trace a ~15 cm circle CLOCKWISE (as you see it) in the air in front of the screen, in about one second.
+  - id: circle_ccw
+    tier: 3
+    display: Circle counter-clockwise
+    instruction: Trace a ~15 cm circle COUNTER-CLOCKWISE (as you see it) in the air in front of the screen, in about one second.
+  - id: grab
+    tier: 3
+    display: Grab
+    instruction: Hold an open hand in the zone, then close it into a fist.
+
+# Prompted "none" trials (label = none). Used as negatives, never shipped.
+none_classes:
+  idle:
+    display: Stay still
+    instruction: Hands away from the laptop (in your lap or beside it). Don't move.
+  hover:
+    display: Hold still
+    instruction: Raise your open hand into the gesture zone and hold it still until the end.
+
+random_motion_prompts:
+  - id: reach_mug
+    text: Reach for a cup or bottle near the laptop and put it back.
+  - id: scratch_face
+    text: Scratch your face or adjust your glasses.
+  - id: adjust_lid
+    text: Touch the lid and adjust the screen angle slightly.
+  - id: wave
+    text: Wave at someone across the room.
+  - id: trackpad
+    text: Move the cursor on the trackpad for a moment.
+  - id: type_words
+    text: Type a few words on the keyboard (anything).
+  - id: lean_back
+    text: Lean back in your chair, then come back.
+  - id: hair
+    text: Run a hand through your hair.
+  - id: pick_object
+    text: Pick up your phone (or any object) and put it down.
+  - id: stretch
+    text: Stretch your arms briefly.
