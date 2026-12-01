@@ -14,14 +14,14 @@ htmlcov/
 
 # Recorded data: audio from participants, never commit (also covers ECHOTOUCH_DATA default)
 data/
+data_raw/
 *.flac
 *.wav
 
 # Training outputs (later phases)
 runs/
 checkpoints/
-models/*.pt
-models/*.onnx
+models/
 *.ckpt
 wandb/
 
@@ -35,3 +35,6 @@ wandb/
 .idea/
 *.swp
 .DS_Store
+
+# Derived reports (contain session tags)
+reports/

@@ -58,9 +58,9 @@ def coverage_report(
         cc = Counter(s.get("condition") for s in pb)
         prooms = sorted({s["room"] for s in pb})
         pf = sum(s.get("duration_s", 0) for s in frees if s["participant"] == pid) / 60
-        tag = "owner" if p.get("owner") else ""
+        tag = "owner" if p.get("owner") else (p.get("tag_name") or "")[:10]
         out.append(
-            f"  {pid} {tag:5} {p.get('handedness', '?'):5}  blocks {len(pb)}/{target}"
+            f"  {pid} {tag:10} {p.get('handedness', '?'):5}  blocks {len(pb)}/{target}"
             f"{' ✓' if len(pb) >= target else ''}   conditions "
             + (" ".join(f"{c}×{cc[c]}" for c in all_conds if cc[c]) or "-")
             + f"   rooms {', '.join(prooms) or '-'}   free {pf:.1f} min"
@@ -137,8 +137,9 @@ def coverage_report(
 
 INDEX_FIELDS = [
     "session_id", "participant", "owner", "handedness", "room", "condition", "distance", "background",
-    "placement", "lid_angle_deg", "visit_id", "mac_model", "trial_id", "label", "kind", "prompt", "position", "redo_of",
-    "cue_sample", "end_sample", "valid", "qc_events", "session_status", "fs",
+    "placement", "lid_angle_deg", "visit_id", "session_tag", "mac_model", "trial_id", "label", "kind", "prompt", "position", "redo_of",
+    "set_id", "rep", "window_s", "cue_sample", "end_sample", "valid", "qc_events", "usable", "exclude_reason",
+    "session_status", "fs",
 ]
 
 
@@ -154,16 +155,19 @@ def write_index(store: DataStore, path: Path, include_sim: bool = False) -> int:
                 continue
             q = read_json(s["_dir"] / "qc.json", {}) or {}
             ept = q.get("events_per_trial", {})
+            excl = (read_json(s["_dir"] / "verify.json", {}) or {}).get("excluded_trials", {})
             for t in trials[s["session_id"]]:
                 w.writerow(
                     {
                         **{k: s.get(k) for k in ("session_id", "participant", "owner", "handedness", "room",
                                                  "condition", "distance", "background", "placement",
-                                                 "lid_angle_deg", "visit_id", "fs")},
+                                                 "lid_angle_deg", "visit_id", "session_tag", "fs")},
                         "mac_model": (s.get("machine") or {}).get("mac_model"),
                         **{k: t.get(k) for k in ("trial_id", "label", "kind", "prompt", "position", "redo_of",
-                                                 "cue_sample", "end_sample", "valid")},
+                                                 "set_id", "rep", "window_s", "cue_sample", "end_sample", "valid")},
                         "qc_events": ept.get(t["trial_id"]),
+                        "usable": bool(t["valid"]) and t["trial_id"] not in excl,
+                        "exclude_reason": excl.get(t["trial_id"]) or ("" if t["valid"] else "redone/aborted"),
                         "session_status": s.get("status"),
                     }
                 )

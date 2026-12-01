@@ -41,6 +41,8 @@ def run_hwcheck(
     sim: bool = False,
     on_step=None,
     quiet_output: bool = False,
+    beep_cfg: dict | None = None,
+    qc_cfg: dict | None = None,
 ) -> dict:
     """Run the check. `on_step(text)` receives each instruction (for a UI);
     `quiet_output` suppresses the printed report."""
@@ -107,6 +109,17 @@ def run_hwcheck(
         rend.probe_on()
         time.sleep(tone_cfg.fade_s + 1.0)
         span("probe_quiet", quiet_s)
+        if beep_cfg:
+            # Cue beeps over the running probe: they must not look like motion (speaker nonlinearity).
+            from echotouch.audio.probe import make_beep
+
+            beep = make_beep(fs, beep_cfg["beep_hz"], beep_cfg["beep_ms"], beep_cfg["beep_dbfs"])
+            say("3/5 A few beeps. Stay still.")
+            a = rec.sample_now()
+            for _ in range(6):
+                rend.play_oneshot(beep, None)
+                time.sleep(0.8)
+            seg["probe_beeps"] = (a, rec.sample_now())
         span("probe_talk", 6.0, "4/5 Now TALK normally for 6 s (keep your hands still)…")
         say("5/5 Analysing…")
         rend.probe_off()
@@ -187,6 +200,9 @@ def run_hwcheck(
     agc = {t: float(20 * np.log10(np.abs(zt[i]).mean() / (np.abs(z[i]).mean() + 1e-20))) for i, t in enumerate(tones)}
     report["talk_level_change_db"] = agc
 
+    if "probe_beeps" in seg:
+        report.update(_beep_artifact(x, fs, tones, seg, tone_cfg, qc_cfg or {}))
+
     # Verdicts against the Phase 0 gate.
     per_ch: dict[int, int] = {}
     for t in table:
@@ -208,6 +224,33 @@ def run_hwcheck(
     return report
 
 
+def _beep_artifact(x: np.ndarray, fs: int, tones: list[int], seg: dict, tone_cfg: ToneConfig, qc_cfg: dict) -> dict:
+    """Run the live motion detector over quiet probe + beeps, exactly as a session would."""
+    from scipy.signal import butter, sosfilt
+
+    from echotouch.dsp.motion import MotionMonitor
+
+    qa, _ = seg["probe_quiet"]
+    _, bb = seg["probe_beeps"]
+    y = x[qa:bb]
+    if tone_cfg.highpass_hz:
+        y = sosfilt(butter(8, tone_cfg.highpass_hz, btype="highpass", fs=fs, output="sos"), y)
+    cfg = {"frame_s": 0.01, "static_tau_s": 1.0, "on_margin_db": 10, "off_margin_db": 6, "min_on_s": 0.08,
+           "hang_s": 0.15, "merge_s": 0.2, "max_event_s": 2.0, **qc_cfg}
+    mon = MotionMonitor(fs, tones, cfg)
+    mon.reset_static_at(qa)
+    settle = int(1.5 * fs)
+    mon.set_floor_span(qa + settle, seg["probe_quiet"][1])
+    mon.process(y, qa)
+    s, db = mon.frames()
+    ba = seg["probe_beeps"][0]
+    in_beeps = s >= ba
+    ev = [e for e in mon.events() if e[1] > ba]
+    floor = mon.floor_db if mon.floor_db is not None else float("nan")
+    rise = float(db[in_beeps].max() - floor) if in_beeps.any() and mon.floor_db is not None else float("nan")
+    return {"beep_artifact_db": rise, "beep_events": len(ev), "beep_ok": len(ev) == 0}
+
+
 def format_report(r: dict) -> str:
     L = ["", "=== Hardware check ==="]
     cr = r["chirp_response_db"]
@@ -225,6 +268,11 @@ def format_report(r: dict) -> str:
             f"  {f:6d} Hz  [{ch}]  SNR {s:6.1f}  {'ok' if s >= 30 else 'LOW'}   "
             f"drift {r['phase_drift_rad_per_min'][f]:.3f} rad/min   talk Δ {r['talk_level_change_db'][f]:+.2f} dB"
         )
+    if "beep_events" in r:
+        L.append(
+            f"\nCue beeps: peak motion-energy rise {r['beep_artifact_db']:+.1f} dB, {r['beep_events']} false events "
+            f"({'ok' if r['beep_ok'] else 'sessions will use visual-only cues'})"
+        )
     L.append(f"\nBuzz: broadband (<15 kHz) rise {r['buzz_broadband_rise_db']:+.1f} dB (gate < 3)")
     if r["buzz_im_peaks"]:
         L.append("  intermodulation peaks: " + ", ".join(f"{p['freq']} Hz +{p['rise_db']} dB" for p in r["buzz_im_peaks"]))
@@ -233,7 +281,7 @@ def format_report(r: dict) -> str:
         f"\nVerdict: SNR {'ok' if v['snr_ok'] else 'FAIL'} · phase drift {'ok' if v['drift_ok'] else 'FAIL'} · "
         f"no AGC {'ok' if v['agc_ok'] else 'FAIL'} · buzz {'ok' if v['buzz_ok'] else 'FAIL'}"
     )
-    L.append("GO: the tone grid is usable." if v["go"] else "NO-GO: see COLLECTION.md › Hardware check for what to change.")
+    L.append("GO: the tone grid is usable." if v["go"] else "NO-GO: see docs/COLLECTION.md › Hardware check for what to change.")
     L.append("Also trust your ears: if you (or anyone nearby) can hear the probe, lower the level or move the tones up.")
     L.append(f"Raw audio and report.json: {r['dir']}")
     return "\n".join(L)

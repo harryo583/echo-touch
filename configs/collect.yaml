@@ -70,37 +70,107 @@ presets:
     blocks_per_participant: 3
     free_minutes_total: 12
     free_minutes_per_participant: 2
-    target_trials_per_class: 144
+    target_trials_per_class: 288
     gestures: [tap, double_tap, push, pull, swipe_left, swipe_right]
     protocol: session          # `status` suggests `session` (not `block`) for missing blocks
 
-# The self-guided ~20 min session (`session` command, and the kit you send to friends).
-# One person, one room, one laptop. Same trial format as `block`, so it pools with everything else.
+# The self-guided session (`session` command; the friends kit). One run per person, ~25 min.
+# Paced design: short SETS of one gesture (or a natural pair) repeated on a beep, SPACE between
+# sets, three ROUNDS from near to far. Same trial/event format as `block`, so everything pools.
 session:
   gestures: [tap, double_tap, push, pull, swipe_left, swipe_right]
-  block:                       # per block: 6 gestures x 8 + 10 none = 58 trials, ~5 min
-    reps_per_gesture: 8
-    idle_trials: 3
-    hover_trials: 3
-    random_motion_trials: 4
-    positions: [left, centre, right]
-  # Three blocks in the same room; the order is rotated per person (counterbalancing).
-  blocks:
+  cue:
+    beep_hz: 1000                # multiple of 500 Hz, far below the 15 kHz high-pass
+    beep_ms: 60
+    beep_dbfs: -26
+    countdown_s: 1.8             # "3 2 1" before the first beep of a set
+  # One round = all of these sets, shuffled per person and round. Beeps are jittered within
+  # interval_s so people react to the beep instead of falling into a rhythm.
+  # Alternating pairs (push/pull, left/right) make every return movement a labelled gesture.
+  # Beeps also play during the still/hover sets, so a beep never predicts a gesture.
+  sets:
+    - id: tap
+      labels: [tap]
+      reps: 16
+      interval_s: [2.0, 2.6]
+      title: Tap
+      how: On every beep, one quick dab of your open palm toward the keyboard and back.
+      cue: {tap: "TAP"}
+    - id: double_tap
+      labels: [double_tap]
+      reps: 16
+      interval_s: [2.2, 2.8]
+      title: Double tap
+      how: On every beep, two quick taps.
+      cue: {double_tap: "TAP TAP"}
+    - id: push_pull
+      labels: [push, pull]
+      reps: 16
+      interval_s: [2.2, 2.8]
+      title: Push, then pull
+      how: "Beep: push your palm toward the screen and hold. Next beep: pull it back toward you and hold. Repeat."
+      cue: {push: "PUSH  →  screen", pull: "PULL  ←  back"}
+    - id: pull_push
+      labels: [pull, push]
+      reps: 16
+      interval_s: [2.2, 2.8]
+      title: Pull, then push
+      how: "Beep: pull your palm toward you and hold. Next beep: push it back toward the screen and hold. Repeat."
+      cue: {push: "PUSH  →  screen", pull: "PULL  ←  back"}
+    - id: swipes_lr
+      labels: [swipe_left, swipe_right]
+      reps: 16
+      interval_s: [2.2, 2.8]
+      title: Swipe left, then right
+      how: "Start on the right. Beep: sweep your flat hand to the LEFT across the keyboard. Next beep: back to the RIGHT."
+      cue: {swipe_left: "←  LEFT", swipe_right: "RIGHT  →"}
+    - id: swipes_rl
+      labels: [swipe_right, swipe_left]
+      reps: 16
+      interval_s: [2.2, 2.8]
+      title: Swipe right, then left
+      how: "Start on the left. Beep: sweep your flat hand to the RIGHT. Next beep: back to the LEFT."
+      cue: {swipe_left: "←  LEFT", swipe_right: "RIGHT  →"}
+    - id: still
+      none: idle
+      reps: 14
+      interval_s: [2.0, 2.6]
+      title: Stay still
+      how: Hands in your lap. Don't move while the beeps play.
+      cue_text: "stay still"
+    - id: hover
+      none: hover
+      reps: 10
+      interval_s: [2.0, 2.6]
+      title: Hold your hand still
+      how: Raise your open hand above the keyboard now, and keep it still while the beeps play.
+      cue_text: "hold still"
+    - id: random
+      none: random
+      reps: 6
+      interval_s: [4.0, 4.8]
+      title: Everyday movements
+      how: On every beep, do what the screen says (reach for a cup, scratch your face, …).
+  # Rounds run in this order: close first, then farther away.
+  rounds:
     near_quiet:
       distance: near
       distance_cm: "5–15"
       background: quiet
-      setup: Stop any music or video. Keep the room quiet.
+      title: "Part 1 of 3: close"
+      setup: Keep the room quiet. Gesture CLOSE to the keyboard, about a hand's width above the keys (5–15 cm).
     mid_music:
       distance: mid
       distance_cm: "15–30"
       background: phone music
-      setup: Play music from your PHONE (not this laptop), about 1 m away, at a normal listening volume.
+      title: "Part 2 of 3: a bit farther, with music"
+      setup: Play music on your PHONE (not this laptop), about 1 m away. Gesture a bit HIGHER, 15–30 cm above the keys.
     far_room:
       distance: far
       distance_cm: "25–40"
       background: room as it is
-      setup: Stop the music. Leave the room as it normally is (people talking nearby is fine).
+      title: "Part 3 of 3: far"
+      setup: Stop the music. Gesture FARTHER away, 25–40 cm from the keys (about a forearm's length).
   free_minutes: 2              # normal laptop use at the end (negatives)
   system_volume: 60            # output volume (%) set for the session and restored after
   hwcheck_quiet_s: 8

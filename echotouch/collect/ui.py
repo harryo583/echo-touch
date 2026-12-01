@@ -31,6 +31,20 @@ _CONTROL_KEYS = {
 }
 
 
+def fix_height(lab: QLabel, px: int) -> QLabel:
+    """Pin a label's geometry so changing its text never triggers a relayout.
+
+    Word-wrapped labels report a height that depends on their width; when text and font
+    change several times a second, nested layouts can ping-pong between sizes. Each step
+    calls back into Python, starving the audio thread of the GIL (seen as an audio stall).
+    """
+    from PyQt6.QtWidgets import QSizePolicy
+
+    lab.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    lab.setFixedHeight(px)
+    return lab
+
+
 def _label(size: int, color: str = FG, bold: bool = False) -> QLabel:
     lab = QLabel("")
     f = QFont()

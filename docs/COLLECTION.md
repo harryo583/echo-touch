@@ -8,7 +8,7 @@ The same tool and the **same recording protocol** serve both scales:
 |---|---|---|---|
 | **One-day** (`single_day` preset) | You only | ≥ 2 rooms | 6 blocks + 60 min of free activity |
 | **Two-day** (`multi_day` preset) | You + ≥ 4 others | ≥ 3 rooms | You 6 blocks; others 3 blocks + 5 min each; 120 min of free activity in total |
-| **Friends kit** (`friends` preset) | You + ≥ 5 friends, each on **their own MacBook** | each in their own room | One self-guided **~20 min `session`** per person (6 gestures), sent back as one zip |
+| **Friends kit** (`friends` preset) | You + ≥ 5 friends, each on **their own MacBook** | each in their own room | One self-guided **~25 min `session`** per person, run once (6 gestures), sent back as one zip |
 
 Every block is recorded identically in both schemes, so one-day data counts directly toward the two-day dataset. If you start with the one-day scheme and later add people, nothing is re-recorded. The preset only changes the targets that `status` reports against.
 
@@ -20,8 +20,8 @@ Run everything from the repo root.
 
 | Command | What it does |
 |---|---|
-| `uv run python -m echotouch.collect session` | **Self-guided ~20 min session** in one full-screen window (what friends run; §0) |
-| `… bundle` | Build the kit zip to send to friends (code + launcher + FRIENDS.md, no data) |
+| `uv run python -m echotouch.collect session` | **Self-guided ~25 min session** in one full-screen window (what friends run; §0) |
+| `… bundle` | Build the **self-contained** friends kit (`dist/EchoTouch-Kit-<date>.zip`, ~160 MB, no install or internet needed on their Mac) |
 | `… import <zip> [<zip> …]` | Verify and merge friends' session exports into `data/` (safe to repeat) |
 | `… export [--visit ID]` | Re-make a session's export zip (it is made automatically at the end) |
 | `uv run python -m echotouch.collect devices` | List audio devices |
@@ -41,38 +41,89 @@ Run everything from the repo root.
 
 ## 0. Self-guided sessions and the friends kit
 
-One session means **one person, one room, one laptop, about 20 minutes**, with no terminal use after launch. A single full-screen window walks them through every step:
+One session means **one person, one room, one laptop, one run of about 25 minutes**, with no terminal use after launch. It's designed to be easy to follow: the participant does **short sets of one gesture, once per beep**, and presses SPACE between sets.
 
-| Step | Time | What happens |
+| Step | Time | What the participant sees |
 |---|---|---|
-| Welcome and consent | 1 min | What is recorded and what isn't. Then 3 questions: handedness, room type, desk or lap. A random ID like `F-K7Q3` is created (no names). |
-| Checklist | 30 s | Charger, Do Not Disturb, no call apps, no headphones. It warns if the audio route isn't the laptop's own speakers and mic. |
-| Sound check | ~40 s | A shortened `check`. **Fails on low SNR** (or a silent mic, meaning a missing permission) with retry; then "stop and make the file", which exports just the report. Other warnings can be overridden. |
-| Practice | ~1 min | 1 rep of each gesture. Saved as `practice`, never used for training. |
-| Blocks 1–3 | 3 × ~5 min | 58 trials each: 6 gestures × 8 + 3 idle + 3 hover + 4 random motion. Conditions `near_quiet`, `mid_music` (music from their **phone**) and `far_room`, in an order **rotated per person**. Same keys as `block` (R redo, P pause, ESC ×2 end the block early). |
-| Normal use | 2 min | The window shrinks to a small always-on-top timer with ideas ("scroll a web page", "take a sip"). A "Stop early" button keeps anything over 30 s. |
-| Export | — | Writes `data/outbox/echotouch_<ID>_<date>.zip` and shows it in Finder |
+| Welcome, session name, 3 questions, quick check | 1–2 min | They type a **session tag**: first name + number, e.g. `harry-1` (just `harry` becomes the next free number). Then hand, room type, desk or lap; charger, no headphones, Do Not Disturb, phone nearby. |
+| Sound check | ~45 s | Stay still and quiet, hear a sweep and a few beeps, then talk for 6 s. **Fails on low SNR or a silent mic** (with retry). |
+| How it works | 1 screen | "Every time you hear a beep, do the gesture once. Press SPACE between sets." |
+| Part 1: close (5–15 cm), quiet | ~7 min | 9 short sets (below), in random order |
+| Part 2: a bit farther (15–30 cm), music from their phone | ~7 min | the same 9 sets, reshuffled |
+| Part 3: far (25–40 cm), room as is | ~7 min | the same 9 sets, reshuffled |
+| Normal use | 2 min | The window shrinks to a timer; they use the laptop normally |
+| Done | | The zip is written and shown in Finder |
 
-**Per person:** 24 trials of each of the 6 gestures, 30 prompted negatives and 2 minutes of free use. The gestures, reps, conditions, volume and free-use length all live in the `session:` section of `configs/collect.yaml`. Freeze them before sending the kit out.
+**The 9 sets in each part** (each one: ready screen → SPACE → 3-2-1 → beeps → "✓ Nice!"):
+
+| Set | Beeps | What they do on each beep |
+|---|---|---|
+| Tap | 16 | one tap |
+| Double tap | 16 | two quick taps |
+| Push, then pull | 16 | alternate: push and hold, pull back and hold |
+| Pull, then push | 16 | the same, starting with pull |
+| Swipe left, then right | 16 | alternate left and right sweeps |
+| Swipe right, then left | 16 | the same, starting with right |
+| Stay still | 14 | nothing (hands in lap) |
+| Hold your hand still | 10 | nothing (hand raised above the keyboard) |
+| Everyday movements | 6 | the prompt on screen (reach for a cup, scratch your face, …) |
+
+**Per person:** **48 trials of each of the 6 gestures** (exactly balanced), 42 still, 30 hover and 18 everyday-movement negatives, plus 2 minutes of free use.
+
+**Why it's built this way (keeping the data good for training):**
+- **Paced, not self-timed.** A beep marks each trial, and its timestamp is the **exact audio sample where the beep started playing**, taken from the output renderer. Each trial's window runs to the next beep (`window_s`).
+- **Jittered beeps** (2.0–2.8 s apart) make people react to the beep instead of falling into a rhythm, so gesture onsets stay well defined.
+- **Alternating pairs** (push/pull, left/right) make each "return to start" movement a labelled gesture of its own, not an unlabelled motion that looks like the opposite class. Each pair is done in both orders.
+- **Beeps also play in the still and hover sets**, so a beep never predicts a gesture.
+  - **Audibility:** the beep is 1 kHz (below the 15 kHz high-pass, so it's absent from saved audio).
+  - **Hardware check:** it plays beeps over the probe and runs the live motion detector. If beeps cause false motion on that laptop (speaker nonlinearity), the session automatically switches to **visual-only cues**. This is logged as `audio_cues`.
+- **Shuffled set order** in every part and for every person; the distance order (close → far) is fixed because it's easiest to follow.
+- **Short sets with SPACE between them** let people rest and reset, which limits fatigue and sloppy repetitions. After each set, the live detector checks that most beeps produced motion, or that a still set really was still. If not, it says what to change and offers **R** to redo the set (the old attempt is marked invalid).
+- **Data format is unchanged:** each part is one continuous recording with calibration, and every beep is a normal trial (`cue`/`trial_end` events, plus `set_id`, `rep`, `window_s`). `qc`, `status`, `index` and `import` work as before. `index` adds `set_id`, `rep` and `window_s` columns, so training can, for example, drop the first rep of each set.
+
+The gestures, sets, beep counts, distances and cue sound all live in the `session:` section of `configs/collect.yaml`. Freeze them before sending the kit out.
 
 **Robustness built in:**
-- Progress is saved after every step in `data/visits/<visit_id>.json`. If they quit (Cmd+Q, a crash, ending the day), double-clicking again offers **continue / stop and make the file / start a new session**. A block that was cut short is kept as an `aborted` session and recorded again in full on resume.
+- Progress is saved after every step in `data/visits/<visit_id>.json`. If they quit (Cmd+Q, a crash, ending the day), double-clicking again offers **continue / stop and make the file / start a new session**. A part that was cut short is kept as an `aborted` session and recorded again in full on resume.
 - The system volume is set to `system_volume` (60%) before every step and restored at the end. The Mac model, macOS version and actual volume go into every `meta.json`.
 - The export zip has a manifest with a SHA-256 for every file. The hardware check's raw audio (unfiltered, includes 6 s of talking) **is never exported**.
 
 ### Sending the kit to friends
 
 ```bash
-uv run python -m echotouch.collect bundle     # → dist/echotouch-kit-<date>.zip (~100 kB)
+uv run python -m echotouch.collect bundle     # → dist/EchoTouch-Kit-<date>.zip (~160 MB)
 ```
 
-Send them that zip; [kit/FRIENDS.md](kit/FRIENDS.md) is inside it as their instructions. They:
-1. unzip it,
-2. double-click `run_session.command` (right-click → Open the first time),
-3. click **Allow** for microphone access,
-4. follow the screen, then send back `echotouch_F-XXXX_<date>.zip`.
+The kit is **fully self-contained**: a standalone Python 3.12 and every library, for both Apple Silicon and Intel Macs. The friend's laptop needs nothing installed and no internet. AirDrop the zip; it unzips to:
 
-The launcher installs [uv](https://docs.astral.sh/uv/) if it's missing; uv then downloads Python 3.12 and the locked dependencies (`uv.lock`), about 150 MB on the first run.
+```
+EchoTouch Kit/
+  READ ME FIRST.html          step-by-step guide for your friend (opens in the browser)
+  Start EchoTouch.command     double-click to record a session
+  Recordings to send/         each finished session's zip appears here
+  app/                        code + configs (+ data/ once they record)
+  runtime/arm64, runtime/x86_64   bundled Python + libraries
+```
+
+What the friend does (all of it is in `READ ME FIRST.html`):
+1. Double-click `Start EchoTouch.command`. The first time, macOS blocks it because it's unsigned: on macOS 15 they click **System Settings → Privacy & Security → Open Anyway**; on 12–14 they right-click → **Open**. The guide also gives a Terminal fallback that always works.
+2. Click **Allow** for microphone access.
+3. Follow the screen (~25 min): short sets, once per beep, SPACE between sets.
+4. Send back the zip from `Recordings to send`.
+
+**Session tags.** The tag names the export (`echotouch_harry-1_F-K7Q3_<date>.zip`), the session folders (`…_block_near_quiet_harry-1`) and the visit. It's also in every `meta.json` and in an `index.csv` column (`session_tag`), and `import` prints it. On the same laptop, the same name means the same person: `harry-2` reuses harry-1's anonymous ID (`F-K7Q3`), so their sessions group together for leave-one-person-out. A tag can't be reused on one laptop. Analysis still keys on the random participant ID. Two different friends who both type `alex` on *different* laptops stay different people.
+
+**One run per person is the plan.** If someone does want to record again (another room), or a housemate wants to join, the kit handles it. Someone recording again types their name with the next number (`harry-2`) and keeps their ID. A new person types their own name. Every run makes its own zip, and `import` takes them all.
+
+**How it's built** (`echotouch/collect/kitbuild.py`):
+- **Pythons:** downloads standalone CPython builds for both CPU types with `uv python install`.
+- **Libraries:** installs the **locked** versions from `uv.lock` into each, as wheels for macOS 12+ only. pynput is left out because sessions don't log keystrokes.
+- **Pruning:** drops the unused parts of the standard library and every Qt module and framework outside the dependency closure of QtCore, QtGui and QtWidgets, which saves about 185 MB per CPU type.
+- **Smoke test:** imports everything and opens a Qt window with both runtimes (Intel via Rosetta).
+- **Zip:** made with `ditto`, so permissions and symlinks survive.
+- **Launcher:** clears the macOS quarantine flag on the kit folder, so the bundled Python isn't blocked file by file. It picks the runtime for the Mac and keeps all data inside the kit folder.
+
+Rebuild the kit after changing code or configs. **Don't change the `session:` config once friends have started**, so all sessions stay comparable.
 
 **Before sending it out**, run the whole thing yourself once on real hardware:
 
@@ -99,12 +150,23 @@ uv run python -m echotouch.collect status --preset friends
 - **Stores the visit file and hardware-check report** under `data/visits/` and `data/hwcheck/<visit_id>/`.
 - Refuses an **ID collision**: the same `F-XXXX` with a different creation time.
 
+Then check the recordings properly (audio integrity, stalls, probe dropouts, clock, labels, reaction times):
+
+```bash
+uv run python -m echotouch.collect verify      # → reports/verify/verify_<time>.md
+uv run python -m echotouch.collect index       # data/index.csv; train only on rows with usable=True
+```
+
+`verify` writes `verify.json` next to each imported session in `data/` (never into the zips). Trials it can't trust, such as those where the probe vanished because the laptop was muted mid-set, are listed there and get `usable=False` in `index.csv`.
+
 `status --preset friends` shows the 6 session gestures, the per-person block counts (a target of 3), the conditions per person (`near_quiet×1 mid_music×1 far_room×1`) and the rooms. For anyone with fewer than 3 blocks, it suggests asking them to resume. `index` includes `visit_id` and `mac_model` columns for leave-one-laptop-out analysis.
 
 ### Testing the wizard without hardware
 
 ```bash
 ECHOTOUCH_DATA=/tmp/et-sim uv run python -m echotouch.collect session --sim --quick --free-minutes 0.3 --windowed
+# or the built kit itself, exactly as a friend runs it:
+bash "dist/build/EchoTouch Kit/Start EchoTouch.command" --sim --quick --free-minutes 0.3 --windowed
 ```
 
 ---
@@ -344,7 +406,8 @@ data/
 | `clip` events | Something loud near the mic, or music too loud in condition B |
 | "keyboard/trackpad logging is not working" | Grant **Input Monitoring**, or use `--no-input-log` |
 | Stuck in full screen | ESC twice ends the block. `--windowed` runs in a normal window |
-| Friend: "cannot be opened because it is from an unidentified developer" | Right-click `run_session.command` → Open → Open. Or in Terminal: `bash ` then drag the file in |
+| Friend: "cannot be opened" / "Not opened" | macOS 15: System Settings → Privacy & Security → **Open Anyway**. macOS 12–14: right-click `Start EchoTouch.command` → Open. Always works: in Terminal type `bash ` and drag the file in |
+| Friend's Mac is older than macOS 12 | Not supported (Qt 6.8 needs 12+). The launcher says so |
 | Friend: "The microphone recorded silence" | System Settings → Privacy & Security → Microphone → enable Terminal, then quit and relaunch |
 | Friend: "speakers are too quiet at our tones" | Laptop's own speakers selected? Nothing else playing? If it fails again, that MacBook can't be used. The exported report (`hwcheck/<visit>/report.json`) shows per-tone SNR |
 | Friend's export missing a block | They quit early. Ask them to relaunch → **continue**, then send the new zip (import skips what you already have) |

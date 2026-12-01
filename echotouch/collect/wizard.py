@@ -1,10 +1,9 @@
-"""Self-guided ~20 min session (`python -m echotouch.collect session`), PyQt6.
+"""Self-guided session (`python -m echotouch.collect session`), PyQt6. One run per person, ~25 min.
 
 One person, one room, one laptop, no terminal use needed:
 
-  welcome + consent → about you (hand, room, desk/lap) → setup checklist
-  → hardware check (~40 s) → practice (1 rep of each gesture)
-  → block 1 → block 2 → block 3 (near/quiet, mid/phone music, far/room; order rotated per person)
+  welcome → about you (hand, room, desk/lap) → checklist → sound check (~45 s) → how it works
+  → round 1 close · round 2 a bit farther, phone music · round 3 far   (paced sets, see paced.py)
   → 2 min of normal laptop use → one zip file to send back
 
 Progress is saved after every step in data/visits/<visit_id>.json. Quitting (Cmd+Q or
@@ -22,17 +21,17 @@ from pathlib import Path
 
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QApplication, QPushButton, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QLineEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
 from echotouch.collect import kit, macos
 from echotouch.collect.block import BlockSession
 from echotouch.collect.free import record_free
-from echotouch.collect.protocol import build_trials, select_gestures
+from echotouch.collect.paced import RoundWindow, round_minutes, round_sets
 from echotouch.collect.session import DataStore, LiveSession, random_participant_id, slug
-from echotouch.collect.ui import BG, FG, GO, MUTED, WARN, BlockWindow, _label
+from echotouch.collect.ui import BG, FG, GO, MUTED, WARN, _label, fix_height
 from echotouch.config import ToneConfig
 
-STEP_MINUTES = {"hwcheck": 1.0, "practice": 1.0, "block": 5.5}
+STEP_MINUTES = {"hwcheck": 1.5}
 FREE_IDEAS = [
     "Scroll through a web page or your email.",
     "Type a message or a few sentences anywhere.",
@@ -66,13 +65,13 @@ class SessionContext:
     def scfg(self) -> dict:
         return self.collect_cfg["session"]
 
-    def block_cfg(self) -> dict:
-        b = dict(self.scfg["block"])
-        if self.reps:
-            b["reps_per_gesture"] = self.reps
-        if self.quick:
-            b.update(reps_per_gesture=1, idle_trials=1, hover_trials=1, random_motion_trials=1)
-        return b
+    def session_cfg(self) -> dict:
+        """The session config with test overrides applied (--reps: beeps per set, --quick: 2)."""
+        sc = dict(self.scfg)
+        n = 2 if self.quick else self.reps
+        if n:
+            sc["sets"] = [{**st, "reps": n} for st in sc["sets"]]
+        return sc
 
 
 class Wizard(QWidget):
@@ -83,7 +82,7 @@ class Wizard(QWidget):
         self.visit: dict | None = None
         self.keys: dict[str, callable] = {}
         self.token = 0
-        self.block_win: BlockWindow | None = None
+        self.block_win: RoundWindow | None = None
         self.block_step: str | None = None
         self.free_thread: threading.Thread | None = None
         self.free_stop = threading.Event()
@@ -93,6 +92,8 @@ class Wizard(QWidget):
         self.hw_state: dict = {}
         self.hw_attempts = 0
         self.answers: dict = {}
+        self.chosen_pid: str | None = ctx.participant
+        self.tutorial_done = False
         self.shut_down = False
         self.exit_code = 0
         self.volume_before = None if ctx.sim else macos.get_volume()
@@ -103,16 +104,31 @@ class Wizard(QWidget):
         self.info = QWidget()
         lay = QVBoxLayout(self.info)
         lay.setContentsMargins(80, 40, 80, 40)
-        self.header = _label(16, MUTED)
-        self.title = _label(48, FG, bold=True)
-        self.body = _label(22)
-        self.hint = _label(18, MUTED)
-        self.footer = _label(16, MUTED)
+        self.header = fix_height(_label(16, MUTED), 30)
+        self.title = fix_height(_label(48, FG, bold=True), 140)
+        self.body = fix_height(_label(22), 330)
+        self.hint = fix_height(_label(18, MUTED), 150)
+        self.footer = fix_height(_label(16, MUTED), 36)
         lay.addWidget(self.header)
         lay.addStretch(2)
         lay.addWidget(self.title)
         lay.addSpacing(24)
         lay.addWidget(self.body)
+        self.tag_edit = QLineEdit()
+        self.tag_edit.setPlaceholderText("e.g. harry-1")
+        self.tag_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tag_edit.setFixedHeight(64)
+        self.tag_edit.setMaximumWidth(520)
+        self.tag_edit.setStyleSheet(
+            f"QLineEdit {{ font-size: 30px; color: {FG}; background: #1b232b; border: 2px solid #2f3b46;"
+            f" border-radius: 10px; padding: 4px 14px; }} QLineEdit:focus {{ border-color: {GO}; }}"
+        )
+        self.tag_edit.returnPressed.connect(self._submit_tag)
+        self.tag_edit.hide()
+        self.tag_err = fix_height(_label(18, WARN), 30)
+        self.tag_err.hide()
+        lay.addWidget(self.tag_edit, alignment=Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(self.tag_err)
         lay.addSpacing(16)
         lay.addWidget(self.hint)
         lay.addStretch(3)
@@ -129,10 +145,14 @@ class Wizard(QWidget):
         """Show an info screen. keys: list of (key, label, fn); key is 'space', 'esc' or a letter/digit."""
         self.token += 1
         self.stack.setCurrentWidget(self.info)
+        self.tag_edit.hide()
+        self.tag_err.hide()
+        self.body.show()
         self.header.setText(self._header())
         self.title.setText(title)
         self.title.setStyleSheet(f"color: {color};")
         self.body.setText(body)
+        self.body.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setText(hint)
         keys = keys or []
         self.keys = {k: fn for k, _, fn in keys}
@@ -153,12 +173,15 @@ class Wizard(QWidget):
         nxt = kit.next_step(v)
         i = steps.index(nxt) + 1 if nxt else len(steps)
         left = sum(self._step_minutes(s) for s in steps[steps.index(nxt):]) if nxt else 0
-        return f"EchoTouch  ·  {v['participant']}  ·  step {i} of {len(steps)}  ·  about {left:.0f} min left"
+        who = v.get("session_tag") or v["participant"]
+        return f"EchoTouch  ·  {who}  ·  step {i} of {len(steps)}  ·  about {left:.0f} min left"
 
     def _step_minutes(self, s: str) -> float:
         if s == "free":
             return self._free_minutes() + 0.5
-        return STEP_MINUTES["block" if s.startswith("block") else s]
+        if s.startswith("block"):
+            return round_minutes(self.ctx.session_cfg())
+        return STEP_MINUTES[s]
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
         if self.stack.currentWidget() is not self.info or e.isAutoRepeat():
@@ -183,7 +206,7 @@ class Wizard(QWidget):
             nxt = kit.next_step(v)
             self.screen(
                 "Welcome back",
-                f"You have an unfinished session ({v['participant']}).\nNext: {self._step_name(nxt)}.",
+                f"You have an unfinished session ({v.get('session_tag') or v['participant']}).\nNext: {self._step_name(nxt)}.",
                 "Everything you recorded before is kept.",
                 [
                     ("space", "continue where you left off", self._run_step),
@@ -193,34 +216,82 @@ class Wizard(QWidget):
                 auto="space",
             )
         else:
-            self._welcome()
+            self._who()
 
     def _start_new(self) -> None:
         if self.visit:
             self.visit["status"] = "abandoned"
             kit.save_visit(self.store, self.visit)
         self.visit = None
+        self._who()
+
+    def _who(self) -> None:
+        """Start of every session: welcome, then the session tag (which also identifies the person)."""
+        self.answers = {}
+        self.chosen_pid = self.ctx.participant
         self._welcome()
 
+    def _ask_tag(self, error: str = "") -> None:
+        used = kit.used_tags(self.store)
+        names = sorted({kit.tag_name(t) for t in used})
+        hint = "Your first name (or a nickname) and a number: your 1st session is -1, a 2nd one would be -2."
+        if names:
+            hint += "\nAlready on this laptop: " + ", ".join(sorted(used))
+        self.screen(
+            "Name this session",
+            "",
+            hint,
+            [],
+            footer="Type it, then press RETURN",
+        )
+        self.body.hide()  # keep the box right under the title
+        self.tag_edit.clear()
+        self.tag_edit.show()
+        self.tag_err.setText(error)
+        self.tag_err.show()
+        self.tag_edit.setFocus()
+        if self.ctx.auto:
+            tok = self.token
+            QTimer.singleShot(200, lambda: tok == self.token and (self.tag_edit.setText("auto"), self._submit_tag()))
+
+    def _submit_tag(self) -> None:
+        if not self.tag_edit.isVisible():
+            return
+        tag, err = kit.normalize_tag(self.tag_edit.text(), kit.used_tags(self.store))
+        if tag is None:
+            return self._ask_tag(err)
+        self.tag_edit.hide()
+        self.tag_err.hide()
+        self.answers["session_tag"] = tag
+        self.answers["tag_name"] = kit.tag_name(tag)
+        if not self.ctx.participant:
+            # Same name on this laptop = same person: keep their anonymous ID so sessions group together.
+            same = [
+                (p.get("created", ""), pid)
+                for pid, p in self.store.participants().items()
+                if p.get("source") == "session" and p.get("tag_name") == self.answers["tag_name"]
+            ]
+            self.chosen_pid = max(same)[1] if same else None
+        self._about_hand()
+
     def _welcome(self) -> None:
+        if self.volume_before is None and not self.ctx.sim:
+            self.volume_before = macos.get_volume()  # again, for a second session in the same run
         vol = self.ctx.scfg["system_volume"]
         self.screen(
             "EchoTouch",
-            "We're teaching a laptop to see hand gestures using sound, like a bat.\n"
-            "This takes about 20 minutes. You'll follow prompts on this screen and wave your hand above the keyboard.",
-            "How it works: the speakers play very high tones (most adults can't hear them) and the microphone records "
-            "their echoes off your hand.\n\n"
-            "Saved: the microphone signal with everything below 15 kHz removed (speech isn't recorded intelligibly), "
-            "the timing of the prompts, and your laptop model. No camera, no name, no keystrokes.\n"
-            f"Your volume is set to {vol}% during the session and restored afterwards. "
-            "Nothing leaves your laptop unless you send the file at the end. You can stop any time.",
-            [("space", "I agree, let's start", self._about_hand), ("esc", "quit", self.close)],
+            "Help teach a laptop to see hand gestures, using sound.\n"
+            "It takes about 25 minutes. Just follow the screen.",
+            "The speakers play very high tones and the microphone hears their echoes off your hand.\n"
+            "Only those high sounds are saved: no speech, no camera. You'll type a first name or nickname as a session tag.\n"
+            f"Volume goes to {vol}% during the session and back afterwards. You can stop any time (⌘Q).",
+            [("space", "I agree, let's start", self._ask_tag), ("esc", "quit", self.close)],
             auto="space",
         )
 
     def _about_hand(self) -> None:
-        if self.ctx.participant:
-            self.answers["handedness"] = self.store.participant(self.ctx.participant).get("handedness")
+        if self.chosen_pid:
+            self.answers["handedness"] = self.store.participant(self.chosen_pid).get("handedness")
             return self._about_room()
 
         def pick(h):
@@ -267,8 +338,8 @@ class Wizard(QWidget):
 
     def _create_visit(self) -> None:
         a = self.answers
-        if self.ctx.participant:
-            pid = self.ctx.participant
+        if self.chosen_pid:
+            pid = self.chosen_pid
         else:
             machine = macos.machine_info()
             for _ in range(20):
@@ -276,18 +347,25 @@ class Wizard(QWidget):
                 if pid not in self.store.participants():
                     break
             self.store.add_participant(
-                a["handedness"], owner=False, pid=pid, extra={"source": "session", "machine": machine}
+                a["handedness"],
+                owner=False,
+                pid=pid,
+                extra={"source": "session", "machine": machine, "tag_name": a.get("tag_name")},
             )
         room = slug(self.ctx.room) if self.ctx.room else f"{pid.lower()}-{a['room_type']}"
-        order = list(self.ctx.scfg["blocks"])
-        r = int(self.ctx.rng.integers(len(order)))
-        order = order[r:] + order[:r]  # rotate: each condition is first for a third of people
+        used = {v.get("room") for v in kit.visits(self.store) if v.get("participant") == pid}
+        base, k = room, 2
+        while room in used:  # a second bedroom session is (probably) a different spot: keep rooms distinct
+            room, k = f"{base}-{k}", k + 1
+        self.chosen_pid = pid
+        order = list(self.ctx.scfg["rounds"])  # close → far, the same for everyone (easy to follow)
         self.visit = kit.new_visit(
             self.store,
             pid,
             room,
             order,
             {
+                "session_tag": a.get("session_tag"),
                 "room_type": a["room_type"],
                 "placement": a["placement"],
                 "handedness": a["handedness"],
@@ -310,12 +388,11 @@ class Wizard(QWidget):
             except Exception as e:  # noqa: BLE001
                 warn = [f"Couldn't open the audio devices: {e}"]
         self.screen(
-            "Before we start",
+            "Quick check",
             "☐  Charger plugged in\n"
-            "☐  Do Not Disturb on (Control Center → Focus)\n"
-            "☐  Zoom / Teams / music apps closed\n"
             "☐  No headphones or AirPods connected\n"
-            "☐  Sitting as you normally would, laptop lid at its usual angle",
+            "☐  Do Not Disturb on\n"
+            "☐  Your phone nearby (you'll play music on it later)",
             ("⚠  " + "\n⚠  ".join(warn) + "\nFix this in System Settings → Sound, then press SPACE.") if warn else "",
             [("space", "ready", self._run_step)],
             auto="space",
@@ -328,9 +405,9 @@ class Wizard(QWidget):
             return "make the file to send"
         if s.startswith("block_"):
             i = int(s.split("_")[1])
-            c = self.ctx.scfg["blocks"][self.visit["block_order"][i - 1]]
-            return f"gesture block {i} of {len(self.visit['block_order'])} ({c['distance']}, {c['background']})"
-        return {"hwcheck": "sound check", "practice": "practice", "free": "2 minutes of normal laptop use"}[s]
+            c = self.ctx.scfg["rounds"][self.visit["block_order"][i - 1]]
+            return f"part {i} of {len(self.visit['block_order'])} ({c['distance']})"
+        return {"hwcheck": "sound check", "free": "2 minutes of normal laptop use"}[s]
 
     def _run_step(self) -> None:
         s = kit.next_step(self.visit)
@@ -339,10 +416,28 @@ class Wizard(QWidget):
             self._finish_visit("done")
         elif s == "hwcheck":
             self._hw_intro()
-        elif s == "practice" or s.startswith("block_"):
-            self._start_block(s)
+        elif s.startswith("block_") and not self.tutorial_done:
+            self._how_it_works()
+        elif s.startswith("block_"):
+            self._start_round(s)
         elif s == "free":
             self._free_intro()
+
+    def _how_it_works(self) -> None:
+        self.screen(
+            "How it works",
+            "You'll do short sets of one gesture at a time.\n"
+            "Every time you hear a beep, do the gesture once.\n"
+            "Between sets, take a breath and press SPACE when you're ready.",
+            "There are 3 parts: close to the keyboard, then a bit farther, then far.\n"
+            "Each set is explained on screen right before it starts.",
+            [("space", "let's go", self._go_round)],
+            auto="space",
+        )
+
+    def _go_round(self) -> None:
+        self.tutorial_done = True
+        self._run_step()
 
     def _apply_volume(self) -> None:
         if not self.ctx.sim:
@@ -368,6 +463,7 @@ class Wizard(QWidget):
         return {
             "protocol": "session",
             "visit_id": v["visit_id"],
+            "session_tag": v.get("session_tag"),
             "room_type": v.get("room_type"),
             "placement": v.get("placement"),
             "lid_angle_deg": None,
@@ -381,8 +477,8 @@ class Wizard(QWidget):
     def _hw_intro(self) -> None:
         self.screen(
             "Sound check",
-            "About 40 seconds. Put your hands in your lap and stay quiet.\n"
-            "When the screen says TALK, talk normally for 6 seconds (count out loud, or read anything).",
+            "About 45 seconds. Hands in your lap, stay quiet.\n"
+            "You'll hear a sweep and a few beeps. When the screen says TALK, talk normally for 6 seconds.",
             "If macOS asks to let Terminal use the microphone, click Allow.",
             [("space", "start", self._hw_run)],
             auto="space",
@@ -405,6 +501,8 @@ class Wizard(QWidget):
                     quiet_s=self.ctx.scfg["hwcheck_quiet_s"],
                     sim=self.ctx.sim,
                     on_step=lambda m: st.update(text=m),
+                    beep_cfg=self.ctx.scfg["cue"],
+                    qc_cfg=self.ctx.collect_cfg["qc"],
                 )
             except Exception as e:  # noqa: BLE001
                 st["error"] = repr(e)
@@ -473,7 +571,11 @@ class Wizard(QWidget):
             "heard_tone": r.get("heard_tone"),
             "attempts": self.hw_attempts,
             "min_tone_snr_db": round(min(r["tone_snr_db"].values()), 1) if r.get("tone_snr_db") else None,
+            "beep_ok": r.get("beep_ok"),
+            "beep_artifact_db": r.get("beep_artifact_db"),
         }
+        # If cue beeps disturb the sensing on this laptop, use visual-only cues for the whole session.
+        self.visit["audio_cues"] = r.get("beep_ok") is not False
 
         def accept(status="complete"):
             self._set_step("hwcheck", status=status, **record)
@@ -524,7 +626,7 @@ class Wizard(QWidget):
         else:
             self.screen(
                 "✓  Sound check passed",
-                "Next: a short practice of the six gestures.",
+                "Next: how it works (one screen), then the first part.",
                 "",
                 [("space", "continue", accept)],
                 color=GO,
@@ -535,31 +637,40 @@ class Wizard(QWidget):
         self._finish_visit("hw_failed")
 
     # ---- gesture blocks ----------------------------------------------------------------------------
-    def _start_block(self, s: str) -> None:
+    def _start_round(self, s: str) -> None:
         ctx, v = self.ctx, self.visit
-        practice = s == "practice"
         order = v["block_order"]
-        # Practice at the near distance (easiest to learn), whatever the rotated block order.
-        cond = next(iter(ctx.scfg["blocks"])) if practice else order[int(s.split("_")[1]) - 1]
-        cond_cfg = ctx.scfg["blocks"][cond]
+        idx = int(s.split("_")[1])
+        cond = order[idx - 1]
+        cond_cfg = ctx.scfg["rounds"][cond]
         seed = int(ctx.rng.integers(2**31))
-        block_cfg = ctx.block_cfg()
-        gcfg = select_gestures(ctx.gestures_cfg, ctx.scfg["gestures"])
-        trials = build_trials(gcfg, block_cfg, np.random.default_rng(seed), practice=practice)
+        sc = ctx.session_cfg()
+        rng = np.random.default_rng(seed)
+        sets = round_sets(sc, rng)
         try:
             block = BlockSession(
                 store=self.store,
-                kind="practice" if practice else "block",
+                kind="block",
                 participant=v["participant"],
                 room=v["room"],
                 tone_cfg=ctx.tone_cfg,
                 collect_cfg=ctx.collect_cfg,
-                trials=trials,
+                trials=[],
                 timing=dict(ctx.collect_cfg["timing"]),
                 condition=cond,
                 cond_cfg=cond_cfg,
-                tag=cond,
-                meta_extra={**self._session_meta(), "seed": seed, "block_cfg": block_cfg, "visit_step": s},
+                tag="_".join(x for x in [cond, v.get("session_tag")] if x),
+                meta_extra={
+                    **self._session_meta(),
+                    "design": "paced_sets",
+                    "seed": seed,
+                    "set_order": [st["id"] for st in sets],
+                    "sets": sc["sets"],
+                    "cue": sc["cue"],
+                    "audio_cues": v.get("audio_cues", True),
+                    "planned_beeps": sum(st["reps"] for st in sets),
+                    "visit_step": s,
+                },
                 in_device=ctx.in_device,
                 out_device=ctx.out_device,
                 sim=ctx.sim,
@@ -567,12 +678,6 @@ class Wizard(QWidget):
             )
         except Exception as e:  # noqa: BLE001
             return self._step_error(s, f"Audio setup failed: {e}")
-        if practice:
-            label = "Practice: one of each gesture. Watch the instructions; nothing here is used for training."
-        else:
-            i = int(s.split("_")[1])
-            label = f"Block {i} of {len(order)}"
-        header = f"{self._header()}   ·   {label}"
         orig_start = block.start
 
         def start_and_note():  # record the session in the visit as soon as it exists (crash safety)
@@ -581,11 +686,23 @@ class Wizard(QWidget):
 
         block.start = start_and_note
         self.block_step = s
-        bw = BlockWindow(block, header, auto=ctx.auto, on_done=lambda status: self._block_done(s, block, status))
-        self.block_win = bw
-        self.stack.addWidget(bw)
-        self.stack.setCurrentWidget(bw)
-        bw.setFocus()
+        rw = RoundWindow(
+            block,
+            sets,
+            ctx.gestures_cfg,
+            sc["cue"],
+            cond_cfg,
+            idx,
+            self._header(),
+            rng,
+            audio_cues=v.get("audio_cues", True),
+            auto=ctx.auto,
+            on_done=lambda status: self._block_done(s, block, status),
+        )
+        self.block_win = rw
+        self.stack.addWidget(rw)
+        self.stack.setCurrentWidget(rw)
+        rw.setFocus()
 
     def _block_done(self, s: str, block: BlockSession, status: str) -> None:
         bw, self.block_win, self.block_step = self.block_win, None, None
@@ -647,6 +764,7 @@ class Wizard(QWidget):
                 room=v["room"],
                 tone_cfg=ctx.tone_cfg,
                 collect_cfg=ctx.collect_cfg,
+                tag=v.get("session_tag") or "",
                 meta_extra={
                     **self._session_meta(),
                     "activity": "normal laptop use (session)",
@@ -697,8 +815,8 @@ class Wizard(QWidget):
         w.setWindowTitle("EchoTouch")
         w.setStyleSheet(f"background: {BG};")
         lay = QVBoxLayout(w)
-        w.lab = _label(20, FG, bold=True)
-        w.idea = _label(14, MUTED)
+        w.lab = fix_height(_label(20, FG, bold=True), 64)
+        w.idea = fix_height(_label(14, MUTED), 44)
         btn = QPushButton("Stop early")
         btn.setStyleSheet(f"color: {FG}; background: #243039; padding: 6px; border-radius: 6px;")
         btn.clicked.connect(self.free_stop.set)
@@ -773,10 +891,16 @@ class Wizard(QWidget):
             "Please send it back to the person who gave you this kit "
             "(AirDrop, Google Drive, WeTransfer, …). A Finder window shows where it is.",
             f"Folder: {path.parent}",
-            [("space", "close", self.close)],
+            [("space", "close", self.close), ("n", "record another session (new room, or someone else)", self._another)],
             color=GO if status == "done" else FG,
             auto="space",
         )
+
+    def _another(self) -> None:
+        self.visit = None
+        self.tutorial_done = False
+        self.hw_attempts = 0
+        self._who()
 
     def _restore_volume(self) -> None:
         vb = self.volume_before

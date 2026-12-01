@@ -86,7 +86,9 @@ class DataStore:
         self.participants_path = self.root / "participants.json"
         self.visits_dir = self.root / "visits"
         self.hwcheck_dir = self.root / "hwcheck"
-        self.outbox_dir = self.root / "outbox"
+        # The friends kit points this at a visible "Recordings to send" folder.
+        out = os.environ.get("ECHOTOUCH_OUTBOX")
+        self.outbox_dir = Path(out).expanduser() if out else self.root / "outbox"
 
     def ensure(self) -> None:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)

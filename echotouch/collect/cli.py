@@ -2,7 +2,7 @@
 
   python -m echotouch.collect session            # self-guided ~20 min session (what friends run)
   python -m echotouch.collect import <zip>...     # merge friends' exports into data/
-  python -m echotouch.collect bundle              # make the kit zip to send to friends
+  python -m echotouch.collect bundle              # build the self-contained kit zip for friends
   python -m echotouch.collect devices
   python -m echotouch.collect check
   python -m echotouch.collect participant add --owner
@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
@@ -64,6 +66,8 @@ def cmd_check(args, cfg) -> int:
         out_device=args.out_device,
         quiet_s=args.seconds,
         sim=args.sim,
+        beep_cfg=cfg["session"]["cue"],
+        qc_cfg=cfg["qc"],
     )
     return 0 if rep["verdict"]["go"] else 2
 
@@ -246,7 +250,7 @@ def cmd_import(args, cfg) -> int:
             continue
         new = " (new participant)" if r["participant_added"] else ""
         print(
-            f"{z}: {r['participant']}{new}, visit {r['visit_id']}: "
+            f"{z}: {r.get('session_tag') or '-'} → {r['participant']}{new}, visit {r['visit_id']}: "
             f"{len(r['added'])} session(s) {'would be ' if args.dry_run else ''}added, "
             f"{len(r['skipped'])} already present"
         )
@@ -256,11 +260,33 @@ def cmd_import(args, cfg) -> int:
 
 
 def cmd_bundle(args, cfg) -> int:
-    from echotouch.collect.kit import make_bundle
+    from echotouch.collect.kitbuild import build_kit
 
-    path = make_bundle(args.out)
-    print(f"Wrote {path} ({path.stat().st_size / 1e3:.0f} kB). Send it to friends with kit/FRIENDS.md's instructions.")
+    archs = tuple(args.arch) if args.arch else ("arm64", "x86_64")
+    try:
+        path = build_kit(args.out, archs=archs, verify=not args.no_verify)
+    except Exception as e:  # noqa: BLE001
+        sys.exit(f"Kit build failed: {e}")
+    print(f"\nWrote {path} ({path.stat().st_size / 1e6:.0f} MB).")
+    print("AirDrop it to friends. Inside: 'READ ME FIRST.html' and 'Start EchoTouch.command'.")
     return 0
+
+
+def cmd_verify(args, cfg) -> int:
+    from echotouch.collect.verify import format_report, verify_store, write_report
+    from echotouch.config import ROOT
+
+    store = _store(cfg)
+    rep = verify_store(store, cfg, participant=args.participant, include_practice=args.practice, recheck=args.recheck)
+    out = write_report(rep, store.participants(), Path(args.out) if args.out else ROOT / "reports" / "verify")
+    grades = Counter(s["grade"] for s in rep["sessions"])
+    print(f"\n{dict(grades)}  →  full report: {out}")
+    for s in rep["sessions"]:
+        if s["grade"] != "ok":
+            print(f"  {s['grade'].upper():4} {s['session_id']}")
+            for i in s["issues"]:
+                print(f"        {i}")
+    return 0 if not grades.get("bad") else 2
 
 
 def cmd_status(args, cfg) -> int:
@@ -324,8 +350,16 @@ def main(argv=None) -> int:
     p.add_argument("zips", nargs="+")
     p.add_argument("--dry-run", action="store_true")
 
-    p = sub.add_parser("bundle", help="make the kit zip (code + launcher) to send to friends")
-    p.add_argument("--out")
+    p = sub.add_parser("bundle", help="build the self-contained friends kit (offline Python + libraries)")
+    p.add_argument("--out", help="output zip (default: dist/EchoTouch-Kit-<date>.zip)")
+    p.add_argument("--arch", action="append", choices=["arm64", "x86_64"], help="only this CPU type (default: both)")
+    p.add_argument("--no-verify", action="store_true", help="skip the smoke test of the bundled runtimes")
+
+    p = sub.add_parser("verify", help="deep check of imported recordings (audio, probe, timing, labels)")
+    p.add_argument("--participant", "-p")
+    p.add_argument("--practice", action="store_true", help="also check practice recordings")
+    p.add_argument("--recheck", action="store_true", help="re-verify every session (default: only new/changed ones)")
+    p.add_argument("--out", help="report folder (default: reports/verify)")
 
     p = sub.add_parser("check", help="hardware check (Phase 0 gate)")
     p.add_argument("--seconds", type=float, default=20.0, help="length of the still/quiet probe segment")
@@ -372,6 +406,7 @@ def main(argv=None) -> int:
         "export": cmd_export,
         "import": cmd_import,
         "bundle": cmd_bundle,
+        "verify": cmd_verify,
         "devices": cmd_devices,
         "check": cmd_check,
         "participant": cmd_participant,

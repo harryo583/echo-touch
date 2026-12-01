@@ -56,7 +56,7 @@ All classes are **collected**. The **tiers** set the order in which they are tri
 - **random motion,** each prompted separately: reach for a mug, scratch your face, adjust the lid, wave at someone, use the trackpad, type a sentence, lean back, run a hand through your hair
 - **continuous everyday-activity recordings** (§6.5)
 
-**Session-kit subset.** The self-guided ~20 min session that friends run (§6.3) collects **six gestures**: tap, double tap, push, pull, swipe left, swipe right. That's every Tier 1–2 gesture plus double tap, the most promising Tier 3 one. Fewer classes mean 24 reps per gesture per person in 15 minutes of blocks, and more reps per person matter more for cross-person accuracy than extra classes. The remaining Tier 3 gestures are still recorded in the owner's own `block` runs, so they can be revisited.
+**Session-kit subset.** The self-guided ~25 min session that friends run (§6.3) collects **six gestures**: tap, double tap, push, pull, swipe left, swipe right. That's every Tier 1–2 gesture plus double tap, the most promising Tier 3 one. Fewer classes mean 48 reps per gesture per person in one sitting, and more reps per person matter more for cross-person accuracy than extra classes. The remaining Tier 3 gestures are still recorded in the owner's own `block` runs, so they can be revisited.
 
 Push and pull are performed as discrete gestures, and they also open a mode in which **rules** (not the classifier) map fine phase displacement to a value (§8.3). This makes the most impressive feature, millimetre-precise dials, independent of classifier accuracy.
 
@@ -171,21 +171,30 @@ Then:
 - Live QC after each trial and at the end of the block: the fraction of gesture trials where the detector (§7) found exactly one event in the cue window. Below 90% means instructions or thresholds need attention before continuing.
 - **QC motion measure:** the energy of the sample-to-sample change of each tone's 1 kHz baseband, relative to that tone's static level, averaged over tones. Anything stationary contributes nothing, so a push-and-hold doesn't leave a lingering event and no background estimate is needed.
 - `status` reports coverage against the chosen preset (`single_day`, `multi_day` or `friends`) and prints the next commands to run. The scheduler rotates conditions A/B/C per participant and spreads them across rooms.
-- **`session`: a self-guided full-screen wizard for one person, one room and one laptop, about 20 minutes.** It runs consent, three questions, a setup checklist, a shortened hardware check, practice, 3 blocks, 2 minutes of normal use, and an export zip. Progress is saved after every step (`data/visits/`), so quitting and re-running resumes. It sets the system volume to a fixed 60% and restores it afterwards, logs the Mac model, and gives each person a random ID (`F-XXXX`) so IDs made on different laptops never collide. `bundle` builds the code kit to send to friends, and `import` verifies checksums, rejects unexpected paths and merges exports idempotently.
+- **`session`: a self-guided full-screen wizard for one person, one room and one laptop, about 25 minutes, run once per person.** It runs three questions, a quick checklist, a shortened hardware check, 3 paced parts (sets of one gesture per beep, SPACE between sets, close → far), 2 minutes of normal use, and an export zip. Progress is saved after every step (`data/visits/`), so quitting and re-running resumes. It sets the system volume to a fixed 60% and restores it afterwards, logs the Mac model, and gives each person a random ID (`F-XXXX`) so IDs made on different laptops never collide. `bundle` builds a **self-contained** kit for friends (standalone Python and locked libraries for Apple Silicon and Intel, macOS 12+, no install or internet needed; each session gets a typed tag such as `harry-1`, and the same name on one laptop keeps the same anonymous ID), and `import` verifies checksums, rejects unexpected paths and merges exports idempotently.
 
 ### 6.3 Protocol per participant
 
-**Self-guided session (`session`, what friends run on their own MacBook, ~20 min):**
+**Self-guided session (`session`, what friends run once on their own MacBook, ~25 min): paced sets.**
 
 | Step | Time | Content |
 |---|---|---|
-| Consent, questions, checklist | 2 min | Handedness, room type, desk or lap; charger, Do Not Disturb, no headphones |
-| Hardware check | 1 min | 8 s quiet probe plus a 6 s talk test. A failing SNR stops the session, but the report is still exported, so we learn which laptops don't work. |
-| Practice | 1 min | 1 rep of each of the 6 gestures (`kind: practice`, not training data) |
-| 3 blocks | 3 × 5 min | `near_quiet` (5–15 cm, quiet), `mid_music` (15–30 cm, music from a **phone** about 1 m away), `far_room` (25–40 cm, room as is). The order is rotated per person. |
-| Normal use | 2 min | The window shrinks to a timer and they use the laptop normally (negatives) |
+| Questions, checklist, sound check | ~3 min | Hand, room type, desk or lap. The hardware check includes a **beep-artifact test**. |
+| 3 parts, close → far | 3 × ~7 min | `near_quiet` (5–15 cm), `mid_music` (15–30 cm, music from a **phone**), `far_room` (25–40 cm) |
+| Normal use | 2 min | negatives |
 
-**Per block:** 6 gestures × 8 reps + 3 idle + 3 hover + 4 random motion = **58 trials ≈ 5 min**. Per person, that's **24 trials of each gesture, 30 prompted negatives and 2 minutes of free use**. The music comes from a phone rather than the laptop, because laptop playback would share the speakers with the probe.
+Each part has 9 short sets, shuffled per person and part: tap ×16, double tap ×16, push↔pull ×16 in both orders, swipe left↔right ×16 in both orders, still ×14, hover ×10 and everyday movements ×6. In every set, **one beep means one gesture**, with SPACE between sets. Per person, that's **48 trials of each gesture, perfectly balanced**, plus ~90 prompted negatives and 2 minutes of free use.
+
+Design choices for label quality:
+- **Exact cue timing:** each cue is the audio sample where the beep started.
+- **Jittered intervals (2.0–2.8 s)** prevent anticipation.
+- **Alternating pairs** make returns labelled gestures instead of unlabelled confounders.
+- **Beeps during still and hover sets** stop the beep from predicting a gesture. A 1 kHz beep is filtered out of the saved audio, and the hardware check falls back to visual-only cues if beeps create false motion on that laptop.
+- **Per-set live QC** offers a redo.
+
+The **known costs** of a blocked design, and why they're acceptable:
+- **Repeated gestures get more uniform within a set.** This is offset by 6 sets per gesture per person, spread across three distances and both alternation orders.
+- **Distance is confounded with time in the session.** It's fixed close → far for simplicity; the set order within each part is shuffled.
 
 **Supervised protocol** (the `block` command, ~30 min; used for the owner's extra data and the full 11-class set):
 1. **Briefing (3 min):** the experimenter demonstrates each gesture once and the participant tries each once. Allow natural variation within the definition; that variation is what generalises.
@@ -212,7 +221,7 @@ Lateral position (left/centre/right of the keyboard) is randomised per trial and
 
 **Totals (supervised scheme):** 5 people × 3 blocks × 66 gesture trials ≈ **1,000 gesture trials (~90 per class)**, plus ~300 prompted negatives. You do 6 blocks, which brings it to ~1,200 trials. Each class has data from 5 people, 3 rooms and 3 distances.
 
-**Totals (session kit, `friends` preset):** you plus 5 friends × 24 = **~145 trials per gesture from 6 people, 6 rooms and ~6 MacBooks**, plus ~180 prompted negatives and ~12 minutes of free use. Your extra free-activity hours (§6.5) supply most of the negatives.
+**Totals (session kit, `friends` preset):** you plus 5 friends × 48 = **~290 trials per gesture from 6 people, 6 rooms and ~6 MacBooks**, plus ~540 prompted negatives and ~12 minutes of free use. Your extra free-activity hours (§6.5) supply most of the negatives.
 
 **Confound to keep in mind:** in kit data, person, room and laptop change together. Leave-one-person-out (§10) on kit data therefore measures generalisation to a *new person in a new room on a new laptop* at once. That's harder than the supervised scheme, and closer to the real use case. Your own sessions on your laptop across several rooms separate the room effect from the others.
 
@@ -440,25 +449,15 @@ If only one day is available: Phases 0–2 (the rule-based Tier 1 demo with dial
 ---
 
 ## 15. Repo layout
-```
-echotouch/
-  audio/      duplex_stream.py, probe.py (stereo split, Schroeder, limiter), calibrate.py
-  dsp/        demod.py (sinc³), static_removal.py, phase_track.py, spectrogram.py (velocity axis),
-              aux_features.py, normalise.py, motion_detector.py
-  collect/    cli.py, session.py, block.py, ui.py, protocol.py, free.py, hwcheck.py,
-              input_logger.py, qc.py, status.py, wizard.py (session), kit.py (export/import/bundle),
-              macos.py   (implemented)
-kit/          run_session.command, FRIENDS.md   (what `bundle` ships to friends)
-  data/       sessions/ (raw), derived/ (regenerable)
-  dataset/    segment.py (runs detector, assigns labels), build_features.py, index.py
-  model/      augment.py, rules.py (M0), trees.py (M1), cnn_tcn.py (M2), cnn_transformer.py (M3),
-              train.py, eval_lopo.py, select_scope.py, calibrate_threshold.py, export.py
-  runtime/    main.py, inference.py, gate.py, dials.py, state_machine.py, actions/, hud.py
-  viz/        live_scope.py
-  configs/    tones.yaml, gestures.yaml, collect.yaml, train.yaml
-```
+The current layout is in [README.md](../README.md#layout). In short:
+- `echotouch/collect` is recording and data management.
+- `echotouch/dataset` turns recordings into aligned Doppler images.
+- `echotouch/model` holds the features, the CNN+TCN and the evaluation (`run.py`).
+- Results live in `notebooks/` and `runs/`.
 
-**Stack:** Python 3.11, numpy/scipy, sounddevice, PyTorch (MPS), LightGBM, onnxruntime, pyqtgraph/PyQt6 (HUD + menu bar), pynput, osascript.
+The runtime app (`echotouch/runtime`) is not built yet.
+
+**Stack:** Python 3.12, numpy/scipy, sounddevice, PyTorch (MPS), scikit-learn (HistGradientBoosting in place of LightGBM: no libomp dependency), onnxruntime, pyqtgraph/PyQt6 (HUD + menu bar), pynput, osascript.
 
 ---
 

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EchoTouch Kit</title>
+<style>
+  :root {
+    --bg: #f7f8fa; --card: #ffffff; --fg: #1b2026; --muted: #5d6874; --line: #e2e6eb;
+    --accent: #1f8a5b; --accent-bg: #e6f5ee; --warn: #a15c00; --warn-bg: #fff3e0; --kbd: #eef1f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101418; --card: #171d23; --fg: #e8edf2; --muted: #93a0ad; --line: #26303a;
+      --accent: #3ddc84; --accent-bg: #12301f; --warn: #ffb347; --warn-bg: #33250f; --kbd: #232c35;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101418; --card: #171d23; --fg: #e8edf2; --muted: #93a0ad; --line: #26303a;
+    --accent: #3ddc84; --accent-bg: #12301f; --warn: #ffb347; --warn-bg: #33250f; --kbd: #232c35;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 40px 16px 80px; }
+  h1 { font-size: 2.1rem; margin: 0 0 4px; letter-spacing: -0.02em; }
+  h2 { font-size: 1.35rem; margin: 44px 0 12px; display: flex; align-items: center; gap: 12px; }
+  h3 { font-size: 1.05rem; margin: 22px 0 6px; }
+  p { margin: 8px 0; }
+  .lede { color: var(--muted); font-size: 1.1rem; margin-bottom: 20px; }
+  .num {
+    flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: var(--bg);
+    display: inline-flex; align-items: center; justify-content: center; font-size: 1rem; font-weight: 700;
+  }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin: 14px 0; }
+  .ok { background: var(--accent-bg); border-color: transparent; }
+  .warn { background: var(--warn-bg); border-color: transparent; }
+  .warn strong { color: var(--warn); }
+  kbd {
+    background: var(--kbd); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px;
+    padding: 1px 7px; font: 600 0.9em ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  code { background: var(--kbd); border-radius: 5px; padding: 1px 5px; font: 0.92em ui-monospace, Menlo, monospace; }
+  .file { font-weight: 600; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 0.9rem; }
+  td.t { white-space: nowrap; color: var(--muted); }
+  .gestures { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 12px 0; }
+  .g { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .g .icon { font-size: 1.6rem; line-height: 1; margin-bottom: 6px; }
+  .g b { display: block; margin-bottom: 2px; }
+  .g span { color: var(--muted); font-size: 0.95rem; }
+  ol, ul { padding-left: 22px; }
+  li { margin: 5px 0; }
+  .muted { color: var(--muted); }
+  details { margin: 10px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>EchoTouch</h1>
+  <p class="lede">Thanks for helping! You'll teach a laptop to recognise hand gestures using sound.
+    It takes <b>about 25 minutes</b>, one time. The screen tells you exactly what to do.</p>
+
+  <h2><span class="num">1</span>Get ready</h2>
+  <ul>
+    <li>MacBook plugged in. <b>No headphones or AirPods.</b></li>
+    <li>Your phone nearby (you'll play some music on it in part 2).</li>
+  </ul>
+
+  <h2><span class="num">2</span>Double-click <span class="file">Start EchoTouch.command</span></h2>
+  <div class="card warn">
+    <p><strong>If macOS says it can't open it</strong> (normal the first time):</p>
+    <ul>
+      <li><b>macOS 15 or newer:</b> click <b>Done</b>, then open <b>System Settings → Privacy &amp; Security</b>, scroll down, click <b>Open Anyway</b>.</li>
+      <li><b>Older macOS:</b> right-click the file → <b>Open</b> → <b>Open</b>.</li>
+    </ul>
+    <p>When asked about the <b>microphone</b>, click <b>Allow</b>.</p>
+  </div>
+
+  <h2><span class="num">3</span>Follow the screen</h2>
+  <p>First it asks you to <b>name the session</b>: your first name and a number, like <code>harry-1</code>.</p>
+  <p>You'll do short sets of one gesture: <b>every time you hear a beep, do the gesture once.</b>
+    Between sets, press <kbd>SPACE</kbd> when you're ready. There are 3 parts: hand close to the keyboard, then a bit farther, then far.</p>
+  <div class="gestures">
+    <div class="g"><div class="icon">✋⬇️⬆️</div><b>Tap</b><span>Quick dab of your palm toward the keyboard and back.</span></div>
+    <div class="g"><div class="icon">✋✋</div><b>Double tap</b><span>Two quick taps.</span></div>
+    <div class="g"><div class="icon">✋➡️🖥️</div><b>Push / pull</b><span>Palm toward the screen and hold, then back toward you and hold.</span></div>
+    <div class="g"><div class="icon">⬅️✋➡️</div><b>Swipe left / right</b><span>Flat hand sweeps across the keyboard and back.</span></div>
+  </div>
+  <p class="muted">Some sets are just "stay still" or everyday movements. Do what the screen says.</p>
+
+  <h2><span class="num">4</span>Send the file</h2>
+  <p>At the end, a folder opens with a file like <span class="file">echotouch_harry-1_….zip</span>. <b>AirDrop it back to me.</b></p>
+
+  <h2>If something's off</h2>
+  <table>
+    <tr><td>Need to stop</td><td>Press <kbd>⌘</kbd> <kbd>Q</kbd>. Start it again later and it continues where you left off.</td></tr>
+    <tr><td>"Microphone recorded silence"</td><td>System Settings → Privacy &amp; Security → Microphone → turn on <b>Terminal</b>, then start again.</td></tr>
+    <tr><td>Still can't open it</td><td>Open the <b>Terminal</b> app, type <code>bash</code> and a space, drag <span class="file">Start EchoTouch.command</span> into the window, press <kbd>Return</kbd>.</td></tr>
+    <tr><td>Anything else</td><td>Send me a screenshot.</td></tr>
+  </table>
+
+  <details>
+    <summary>Privacy</summary>
+    <p>No camera, no keystrokes. The only personal detail is the session name you type (a first name or nickname is fine). Only sounds above 15 kHz are saved, so speech isn't recorded.
+      Nothing is uploaded; only the zip you send leaves your laptop. Delete the <span class="file">EchoTouch Kit</span> folder when you're done.</p>
+  </details>
+</main>
+</body>
+</html>

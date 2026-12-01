@@ -9,12 +9,22 @@ dependencies = [
     "sounddevice>=0.4.6",
     "soundfile>=0.12",
     "pyyaml>=6.0",
-    "PyQt6>=6.6",
+    "PyQt6>=6.8,<6.9",        # Qt 6.8 LTS: runs on macOS 12+ (6.12 needs macOS 14); the friends kit uses the same pin
     "pynput>=1.7.6",
 ]
 
 [dependency-groups]
 dev = ["pytest>=8"]
+# Model training + notebooks (not shipped in the friends kit): `uv sync --group ml`
+ml = [
+    "torch>=2.4",
+    "scikit-learn>=1.5",
+    "pandas>=2.2",
+    "matplotlib>=3.9",
+    "ipykernel>=6.29",
+    "nbconvert>=7.16",
+    "nbformat>=5.10",
+]
 
 [tool.uv]
 package = false

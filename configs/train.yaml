@@ -1,0 +1,28 @@
+# Preliminary model training (python -m echotouch.model.run). See docs/PLAN.md §9–10.
+cache: data/derived/windows_v1        # built by echotouch.dataset.windows.build
+classes: [tap, double_tap, push, pull, swipe_left, swipe_right, none]
+seed: 0
+
+# Evaluation protocols, from optimistic to realistic:
+#   random       : stratified 5-fold over individual windows (upper bound; leaks person/set)
+#   cross_block  : leave one recorded block out (same people, new session/distance)
+#   lopo         : leave one person out (new person, room and laptop)
+protocols: [random, cross_block, lopo]
+random_folds: 5
+
+gbm:                                   # sklearn HistGradientBoosting on ~70 hand-made features
+  max_iter: 300
+  learning_rate: 0.06
+  max_leaf_nodes: 15
+  l2_regularization: 1.0
+  min_samples_leaf: 10
+
+cnn:                                   # CNN + dilated TCN (echotouch/model/cnn.py)
+  width: 64
+  dropout: 0.3
+  epochs: 40
+  batch: 64
+  lr: 0.002
+  weight_decay: 0.01
+  label_smoothing: 0.05
+  augment: true

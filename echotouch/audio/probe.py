@@ -65,6 +65,22 @@ def make_chirp(fs: int, f0: float, f1: float, dur: float, dbfs: float, fade_s: f
     return (x * 10 ** (dbfs / 20)).astype(np.float32)
 
 
+def make_beep(fs: int, hz: float = 1000.0, ms: float = 60.0, dbfs: float = -26.0, ramp_ms: float = 10.0) -> np.ndarray:
+    """Short audible cue tone with raised-cosine ramps (no spectral splatter near the probe band).
+
+    It sits far below the 15 kHz high-pass, so it is removed from saved audio and from the
+    motion measure. Any speaker nonlinearity it causes is checked by the hardware check.
+    """
+    n = int(fs * ms / 1000)
+    t = np.arange(n) / fs
+    x = np.sin(2 * np.pi * hz * t)
+    nr = max(1, int(fs * ramp_ms / 1000))
+    ramp = 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, nr))
+    x[:nr] *= ramp
+    x[-nr:] *= ramp[::-1]
+    return (x * 10 ** (dbfs / 20)).astype(np.float32)
+
+
 class TxRenderer:
     """Real-time output: looping probe with click-free gain ramps, plus one-shot sounds."""
 
@@ -78,6 +94,9 @@ class TxRenderer:
         self._step = 1.0 / max(1.0, fade_s * fs)
         self._oneshot: np.ndarray | None = None
         self._os_pos = 0
+        self._os_tag = None
+        self.frames_rendered = 0  # = the input sample index of the same duplex callback
+        self.oneshot_starts: dict = {}  # tag -> output frame where that one-shot started
         self._lock = threading.Lock()
 
     def probe_on(self) -> None:
@@ -92,11 +111,16 @@ class TxRenderer:
     def probe_gain(self) -> float:
         return self._gain
 
-    def play_oneshot(self, mono: np.ndarray, channel: int) -> None:
+    def play_oneshot(self, mono: np.ndarray, channel: int | None = None, tag=None) -> None:
+        """Play once on one channel (None = all channels). If `tag` is given, the output frame
+        where it starts is stored in `oneshot_starts[tag]` (exact cue timing)."""
         arr = np.zeros((len(mono), self.channels), dtype=np.float32)
-        arr[:, min(channel, self.channels - 1)] = mono
+        if channel is None:
+            arr[:] = mono[:, None]
+        else:
+            arr[:, min(channel, self.channels - 1)] = mono
         with self._lock:
-            self._oneshot, self._os_pos = arr, 0
+            self._oneshot, self._os_pos, self._os_tag = arr, 0, tag
 
     @property
     def oneshot_active(self) -> bool:
@@ -114,9 +138,12 @@ class TxRenderer:
             self._gain = float(g[-1])
             out = self.loop[idx] * g[:, None].astype(np.float32)
             if self._oneshot is not None:
+                if self._os_pos == 0 and self._os_tag is not None:
+                    self.oneshot_starts[self._os_tag] = self.frames_rendered
                 seg = self._oneshot[self._os_pos : self._os_pos + frames]
                 out[: len(seg)] += seg
                 self._os_pos += frames
                 if self._os_pos >= len(self._oneshot):
                     self._oneshot = None
+            self.frames_rendered += frames
         return out.astype(np.float32, copy=False)

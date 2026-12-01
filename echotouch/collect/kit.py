@@ -1,8 +1,8 @@
-"""Session kit: visit state, export to one zip, import into the main dataset, and the code
-bundle you send to friends.
+"""Session kit: visit state, export to one zip, and import into the main dataset.
+(The self-contained kit you send to friends is built by kitbuild.py.)
 
 A *visit* is one person's self-guided session (`session` command): hardware check,
-practice, three blocks and a short free recording, all in one room on one laptop. Each
+three paced rounds and a short free recording, all in one room on one laptop. Each
 recording is an ordinary session directory; the visit file just ties them together:
 
   data/visits/<visit_id>.json
@@ -27,7 +27,6 @@ from pathlib import Path
 
 from echotouch import PROTOCOL_VERSION, __version__
 from echotouch.collect.session import DataStore, read_json, write_json
-from echotouch.config import ROOT
 
 EXPORT_FORMAT = "echotouch-session-export"
 SESSION_FILES = ("mic.flac", "events.jsonl", "meta.json", "tx.json", "qc.json")
@@ -43,12 +42,15 @@ ALLOWED = re.compile(
 
 # ---- visits ----------------------------------------------------------------------------------
 def visit_steps(n_blocks: int) -> list[str]:
-    return ["hwcheck", "practice", *[f"block_{i + 1}" for i in range(n_blocks)], "free"]
+    return ["hwcheck", *[f"block_{i + 1}" for i in range(n_blocks)], "free"]
 
 
 def new_visit(store: DataStore, participant: str, room: str, block_order: list[str], extra: dict) -> dict:
     store.visits_dir.mkdir(parents=True, exist_ok=True)
-    vid = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{participant}"
+    base = "_".join(x for x in [datetime.now().strftime("%Y%m%d-%H%M%S"), participant, extra.get("session_tag")] if x)
+    vid, k = base, 2
+    while (store.visits_dir / f"{vid}.json").exists():  # never overwrite another visit
+        vid, k = f"{base}-{k}", k + 1
     v = {
         "visit_id": vid,
         "participant": participant,
@@ -90,6 +92,43 @@ def next_step(v: dict) -> str | None:
     return None
 
 
+# ---- session tags (e.g. harry-1, harry-2) -------------------------------------------------------
+_TAG_NUM = re.compile(r"(.+?)-(\d+)")
+
+
+def tag_name(tag: str) -> str:
+    """'harry-2' -> 'harry' (the person part of a session tag)."""
+    m = _TAG_NUM.fullmatch(tag)
+    return m.group(1) if m else tag
+
+
+def used_tags(store: DataStore) -> set[str]:
+    return {v["session_tag"] for v in visits(store) if v.get("session_tag")}
+
+
+def normalize_tag(text: str, used: set[str]) -> tuple[str | None, str]:
+    """Clean a typed tag. Returns (tag, "") or (None, message for the person).
+
+    Lowercase letters, digits and dashes only. A bare name gets the next free number
+    ("harry" -> "harry-1", or "harry-2" if harry-1 exists on this laptop)."""
+    t = re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
+    if not t:
+        return None, "Type a name and a number, like harry-1."
+    if len(t) > 32:
+        return None, "That's a bit long. Keep it under 32 characters."
+    if not _TAG_NUM.fullmatch(t):
+        n = 1
+        while f"{t}-{n}" in used:
+            n += 1
+        t = f"{t}-{n}"
+    if t in used:
+        name, n = tag_name(t), 1
+        while f"{name}-{n}" in used:
+            n += 1
+        return None, f"'{t}' was already used on this laptop. Try {name}-{n}."
+    return t, ""
+
+
 # ---- export ----------------------------------------------------------------------------------
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
@@ -105,7 +144,8 @@ def export_visit(store: DataStore, v: dict, out_dir: Path | None = None) -> Path
     out_dir = Path(out_dir or store.outbox_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
-    out = out_dir / f"echotouch_{pid}_{stamp}.zip"
+    tag = v.get("session_tag")
+    out = out_dir / (f"echotouch_{tag}_{pid}_{stamp}.zip" if tag else f"echotouch_{pid}_{stamp}.zip")
 
     members: dict[str, Path | bytes] = {}
     p = store.participants().get(pid)
@@ -143,6 +183,7 @@ def export_visit(store: DataStore, v: dict, out_dir: Path | None = None) -> Path
         "participant": pid,
         "visit_id": v["visit_id"],
         "visit_status": v.get("status"),
+        "session_tag": v.get("session_tag"),
         "sessions": session_ids(v),
         "software": __version__,
         "protocol_version": PROTOCOL_VERSION,
@@ -217,7 +258,8 @@ def import_export(store: DataStore, zip_path: Path, dry_run: bool = False) -> di
 
         pid = manifest["participant"]
         vid = manifest["visit_id"]
-        report = {"participant": pid, "visit_id": vid, "added": [], "skipped": [], "participant_added": False}
+        report = {"participant": pid, "visit_id": vid, "added": [], "skipped": [], "participant_added": False,
+                  "session_tag": manifest.get("session_tag")}
         prec = json.loads(z.read(f"participants/{pid}.json"))
         prec.pop("participant", None)
         ps = store.participants()
@@ -268,35 +310,3 @@ def import_export(store: DataStore, zip_path: Path, dry_run: bool = False) -> di
                 d.mkdir(parents=True, exist_ok=True)
                 (d / "report.json").write_bytes(z.read(hw))
     return report
-
-
-# ---- code bundle for friends -----------------------------------------------------------------
-BUNDLE_TOP = "echotouch-kit"
-
-
-def make_bundle(out: Path | None = None) -> Path:
-    """Zip the code + configs + launcher into one file to send to friends (no data)."""
-    out = Path(out or ROOT / "dist" / f"echotouch-kit-{datetime.now().strftime('%Y%m%d')}.zip")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    entries: list[tuple[Path, str]] = []
-    for name in ("pyproject.toml", "uv.lock", ".python-version"):
-        if (ROOT / name).exists():
-            entries.append((ROOT / name, name))
-    for pat in ("echotouch/**/*.py", "configs/*.yaml"):
-        for p in sorted(ROOT.glob(pat)):
-            if "__pycache__" not in p.parts:
-                entries.append((p, str(p.relative_to(ROOT))))
-    for name in ("run_session.command", "FRIENDS.md"):
-        p = ROOT / "kit" / name
-        if not p.exists():
-            raise FileNotFoundError(p)
-        entries.append((p, name))
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for src, rel in entries:
-            info = zipfile.ZipInfo(f"{BUNDLE_TOP}/{rel}", date_time=datetime.now().timetuple()[:6])
-            info.create_system = 3  # unix, so Archive Utility applies the permissions below
-            mode = 0o755 if rel.endswith(".command") else 0o644
-            info.external_attr = (0o100000 | mode) << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(info, src.read_bytes())
-    return out

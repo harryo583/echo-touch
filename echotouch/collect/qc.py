@@ -27,6 +27,9 @@ def parse_trials(events: list[dict]) -> list[dict]:
                 "prompt": ev.get("prompt"),
                 "position": ev.get("position"),
                 "redo_of": ev.get("redo_of"),
+                "set_id": ev.get("set_id"),
+                "rep": ev.get("rep"),
+                "window_s": ev.get("window_s"),  # paced sets: the time until the next beep
                 "cue_sample": ev["sample"],
                 "end_sample": None,
                 "redone": False,
@@ -58,7 +61,8 @@ def summarize(trials: list[dict], events: list[tuple[int, int, float]], fs: int,
         if not tr["valid"]:
             continue
         a = tr["cue_sample"]
-        n = sum(1 for (s, e, _) in events if s < a + win and e > a)
+        w = int(tr["window_s"] * fs) if tr.get("window_s") else win
+        n = sum(1 for (s, e, _) in events if s < a + w and e > a)
         per_trial[tr["trial_id"]] = n
         if tr["kind"] == "gesture":
             g["total"] += 1
