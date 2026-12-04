@@ -44,8 +44,8 @@ uv sync --group dev --group ml                       # everything (recording + t
 
 # data
 uv run python -m echotouch.collect import data_raw/*.zip   # merge friends' zips into data/ (safe to repeat)
-uv run python -m echotouch.collect verify                  # deep checks → reports/verify/ (only new sessions; --recheck for all)
-uv run python -m echotouch.collect index                   # data/index.csv (train on usable=True)
+uv run python -m echotouch.collect verify                  # deep checks → reports/verify/, then rewrites data/index.csv (REQUIRED before training)
+uv run python -m echotouch.collect index                   # rewrite data/index.csv alone (verify already does this)
 uv run python -m echotouch.collect status --preset friends # coverage vs targets
 
 # your own recording

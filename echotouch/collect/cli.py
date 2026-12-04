@@ -281,6 +281,10 @@ def cmd_verify(args, cfg) -> int:
     out = write_report(rep, store.participants(), Path(args.out) if args.out else ROOT / "reports" / "verify")
     grades = Counter(s["grade"] for s in rep["sessions"])
     print(f"\n{dict(grades)}  →  full report: {out}")
+    # The index carries verify's exclusions and is what the window builder reads, so keep it in step.
+    from echotouch.collect.status import write_index
+    n = write_index(store, store.root / "index.csv")
+    print(f"index: {n} trials → {store.root / 'index.csv'}")
     for s in rep["sessions"]:
         if s["grade"] != "ok":
             print(f"  {s['grade'].upper():4} {s['session_id']}")
