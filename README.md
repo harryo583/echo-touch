@@ -36,6 +36,12 @@ uv run --locked --group ml python -m echotouch.runtime
 
 On first launch, EchoTouch trains and saves the live model from the imported dataset. Allow microphone access when macOS prompts for it. To test without using the speakers or microphone, add `--sim` and press `Shift`+`1` through `Shift`+`6` to generate simulated gestures. See the [app guide](app/README.md) for controls and permissions.
 
+If macOS reports that it cannot find the Qt platform plugin “cocoa,” clear the hidden flag on the installed PyQt6 plugins and rerun the demo command. See the [Qt plugin discovery report](https://github.com/pytorch/pytorch/issues/178841) for details.
+
+```bash
+find .venv -path '*/PyQt6/Qt6/plugins/*' -name '*.dylib' -exec chflags nohidden {} +
+```
+
 ### Reproduce the model evaluation
 
 ```bash
