@@ -8,6 +8,43 @@ Touchless gestures on a MacBook using only its own speakers and microphone. The 
 - **Presentation (everything, with figures):** [presentation/EchoTouch_Presentation.md](presentation/EchoTouch_Presentation.md)
 - **Use it:** [app/README.md](app/README.md). Double-click `app/EchoTouch.command` to start the full-screen gesture app.
 
+## Run with the course dataset
+
+The [EchoTouch dataset release](https://github.com/harryo583/echo-touch/releases/tag/dataset-v1) contains `data_raw.zip` (937 MB), with 10 recording exports. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from a fresh clone. If you already cloned the repository, start from its root directory.
+
+```bash
+git clone https://github.com/harryo583/echo-touch.git
+cd echo-touch
+uv sync --locked --group ml
+
+mkdir -p data_raw
+curl --fail --location --output data_raw/.data_raw.zip \
+  https://github.com/harryo583/echo-touch/releases/download/dataset-v1/data_raw.zip
+printf '%s\n' 'e05fe692a774dbae47c98af18fa9c5ff01277f0daa9ad954d944c54da3884a72  data_raw/.data_raw.zip' | shasum -a 256 -c
+unzip -n data_raw/.data_raw.zip 'data_raw/*.zip'
+uv run --locked --group ml python -m echotouch.collect import data_raw/*.zip
+uv run --locked --group ml python -m echotouch.collect verify
+```
+
+The importer expects the 10 inner ZIP files to stay zipped. Verification builds `data/index.csv` and writes the recording quality report to `reports/verify/`. The supplied recordings produce quality warnings, and verification still builds the index.
+
+### Run the macOS demo
+
+```bash
+uv run --locked --group ml python -m echotouch.runtime
+```
+
+On first launch, EchoTouch trains and saves the live model from the imported dataset. Allow microphone access when macOS prompts for it. To test without using the speakers or microphone, add `--sim` and press `Shift`+`1` through `Shift`+`6` to generate simulated gestures. See the [app guide](app/README.md) for controls and permissions.
+
+### Reproduce the model evaluation
+
+```bash
+uv run --locked --group ml python -c "from echotouch.dataset.windows import build; from echotouch.config import data_root, load_collect; build(data_root(), load_collect())"
+uv run --locked --group ml python -m echotouch.model.run --quick
+```
+
+Omit `--quick` to train and evaluate every fold. Results are written to `runs/latest`.
+
 ## Layout
 
 ```
